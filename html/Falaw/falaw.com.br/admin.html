@@ -9566,7 +9566,11 @@ function _gasUrl() {
 async function sendViaGAS(subject, html, subscribers, replyTo) {
   const url = _gasUrl();
   if (!url) throw new Error('URL do Google Apps Script não configurada — configure em Configurações.');
-  const toList = Array.isArray(subscribers) ? subscribers : [subscribers];
+  // Normaliza destinatários: aceita vírgula, ponto-e-vírgula e espaços como separadores
+  const toList = (Array.isArray(subscribers) ? subscribers : [subscribers])
+    .flatMap(a => String(a || '').split(/[,;\s]+/))
+    .map(a => a.trim()).filter(Boolean);
+  if (!toList.length) throw new Error('Nenhum destinatário informado.');
   // Sem Content-Type → browser envia como text/plain (requisição simples, sem preflight)
   // GAS retorna Access-Control-Allow-Origin: * → podemos ler a resposta normalmente
   const res = await fetch(url, {
@@ -9574,8 +9578,11 @@ async function sendViaGAS(subject, html, subscribers, replyTo) {
     body: JSON.stringify({ subject, html, to: toList.join(','), replyTo: replyTo || 'ferrazandrade@falaw.com.br' })
   });
   if (!res.ok) throw new Error('GAS retornou HTTP ' + res.status);
-  const data = await res.json().catch(() => ({}));
-  if (data.ok === false) throw new Error('GAS: ' + (data.error || 'erro desconhecido'));
+  // Só considera enviado se o GAS confirmar ok:true. Resposta não-JSON (ex.: página de login
+  // do Google por implantação sem acesso "Qualquer pessoa") antes contava como sucesso falso.
+  const data = await res.json().catch(() => null);
+  if (!data) throw new Error('GAS não retornou confirmação — verifique se a implantação está como "Qualquer pessoa" e reimplante a nova versão.');
+  if (data.ok !== true) throw new Error('GAS: ' + (data.error || 'erro desconhecido'));
   return true;
 }
 
@@ -11712,7 +11719,7 @@ async function cliDashSaveExcel() {
       }
     } catch(ne) {
       console.warn('notify:', ne);
-      showToast('Aviso: não foi possível enviar e-mail de notificação.');
+      showToast('⚠️ E-mail NÃO enviado: ' + (ne && ne.message || ne));
     }
   } catch(e) {
     setStatus('Erro: ' + e.message);
