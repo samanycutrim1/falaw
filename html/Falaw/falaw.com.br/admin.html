@@ -11484,12 +11484,14 @@ async function cliDashPreviewExcel() {
   st.style.display  = 'block'; st.textContent  = 'Lendo e analisando arquivo(s)…';
   sum.style.display = 'none';
   try {
-    const wb  = file  ? XLSX.read(await file.arrayBuffer(),  { type: 'array' }) : null;
+    // Guarda os bytes agora: reler o File depois pode falhar (NotReadableError) se o arquivo mudou/está em nuvem
+    const fileBuf = file ? await file.arrayBuffer() : null;
+    const wb  = file  ? XLSX.read(fileBuf,  { type: 'array' }) : null;
     const wb2 = file2 ? XLSX.read(await file2.arrayBuffer(), { type: 'array' }) : null;
 
     // Parse imediatamente para mostrar resumo
     const parsed = _xlParseClientReportDual(wb, wb2);
-    _cliExcelData = { filename: file ? file.name : (file2 ? file2.name : ''), filename2: file2 ? file2.name : '', wb, wb2, file, file2, parsed };
+    _cliExcelData = { filename: file ? file.name : (file2 ? file2.name : ''), filename2: file2 ? file2.name : '', wb, wb2, file, file2, fileBuf, parsed };
 
     const { dashKpis, records, encerrados } = parsed;
     const fmtN = n => (n != null ? Number(n).toLocaleString('pt-BR') : '—');
@@ -11627,8 +11629,10 @@ async function cliDashSaveExcel() {
           const repFileData = await new Promise((resolve, reject) => {
             const rdr = new FileReader();
             rdr.onload = () => resolve(rdr.result);
-            rdr.onerror = reject;
-            rdr.readAsDataURL(_cliExcelData.file);
+            rdr.onerror = () => reject(new Error('Não foi possível ler o arquivo Excel selecionado'));
+            rdr.readAsDataURL(_cliExcelData.fileBuf
+              ? new Blob([_cliExcelData.fileBuf], { type: _cliExcelData.file.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+              : _cliExcelData.file);
           });
           let repFileUrl = null;
           if (getSB() || ghToken()) {
