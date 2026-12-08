@@ -1290,8 +1290,8 @@ async function renderCharts(tabKey, kpis) {
         const sumSav = rows.reduce((t, r) => { const x = savingTotais(r.saving); return { ganho: t.ganho + x.ganho, perdido: t.perdido + x.perdido, n: t.n + ((r.saving && r.saving.length) ? 1 : 0) }; }, { ganho: 0, perdido: 0, n: 0 });
         const savStrip = hasSav ? `
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
-            <div style="flex:1;min-width:200px;background:#E8F5EE;border-radius:6px;padding:10px 14px"><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#1B7A4E">Total ganho (valor afastado)</div><div style="font-size:18px;font-weight:700;color:#1B7A4E">${fmtBRLs(sumSav.ganho)}</div></div>
-            <div style="flex:1;min-width:200px;background:#F5E6EA;border-radius:6px;padding:10px 14px"><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#7B1A2E">Total perdido (condenação)</div><div style="font-size:18px;font-weight:700;color:#7B1A2E">${fmtBRLs(sumSav.perdido)}</div></div>
+            <div style="flex:1;min-width:200px;background:#E8F5EE;border-radius:6px;padding:10px 14px"><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#1B7A4E">Total ganho (pedidos improcedentes)</div><div style="font-size:18px;font-weight:700;color:#1B7A4E">${fmtBRLs(sumSav.ganho)}</div></div>
+            <div style="flex:1;min-width:200px;background:#F5E6EA;border-radius:6px;padding:10px 14px"><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#7B1A2E">Total perdido (pedidos deferidos)</div><div style="font-size:18px;font-weight:700;color:#7B1A2E">${fmtBRLs(sumSav.perdido)}</div></div>
             <div style="flex:1;min-width:200px;background:#F3E5F5;border-radius:6px;padding:10px 14px"><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#4A0080">Processos com saving apurado</div><div style="font-size:18px;font-weight:700;color:#4A0080">${sumSav.n}</div></div>
           </div>` : '';
         wrap.innerHTML = savStrip + `
@@ -1350,9 +1350,9 @@ async function renderCharts(tabKey, kpis) {
                 ${hasFunds ? `<tr class="dec-expand-row-d" id="${expandId}"><td colspan="${7 + (hasSav ? 2 : 0) + (cfg.show_reclamadas ? 1 : 0)}">
                   ${hasSavR ? `<div style="margin-bottom:10px"><strong style="color:#4A0080">💰 Saving financeiro por objeto:</strong>
                     <table style="margin-top:6px;border-collapse:collapse;font-size:11px;min-width:520px">
-                      <thead><tr style="background:#F3E5F5;color:#4A0080;text-align:left"><th style="padding:4px 10px">Objeto</th><th style="padding:4px 10px;text-align:right">Pedido na inicial</th><th style="padding:4px 10px;text-align:right">Ganhou</th><th style="padding:4px 10px;text-align:right">Perdeu</th></tr></thead>
-                      <tbody>${sObj.map(o => `<tr><td style="padding:4px 10px;border-bottom:1px solid #F3E5F5">${escHtml(o.objeto)}</td><td style="padding:4px 10px;border-bottom:1px solid #F3E5F5;text-align:right">${fmtBRLs(o.inicial)}</td><td style="padding:4px 10px;border-bottom:1px solid #F3E5F5;text-align:right;color:#1B7A4E;font-weight:600">${fmtBRLs(o.ganho)}</td><td style="padding:4px 10px;border-bottom:1px solid #F3E5F5;text-align:right;color:#7B1A2E;font-weight:600">${fmtBRLs(o.perdido)}</td></tr>`).join('')}
-                      <tr style="font-weight:700"><td style="padding:4px 10px">Total</td><td style="padding:4px 10px;text-align:right">${fmtBRLs(sTot.inicial)}</td><td style="padding:4px 10px;text-align:right;color:#1B7A4E">${fmtBRLs(sTot.ganho)}</td><td style="padding:4px 10px;text-align:right;color:#7B1A2E">${fmtBRLs(sTot.perdido)}</td></tr></tbody>
+                      <thead><tr style="background:#F3E5F5;color:#4A0080;text-align:left"><th style="padding:4px 10px">Objeto</th><th style="padding:4px 10px;text-align:right">Pedidos ganhos</th><th style="padding:4px 10px;text-align:right">Ganhou</th><th style="padding:4px 10px;text-align:right">Pedidos perdidos</th><th style="padding:4px 10px;text-align:right">Perdeu</th></tr></thead>
+                      <tbody>${sObj.map(o => `<tr><td style="padding:4px 10px;border-bottom:1px solid #F3E5F5">${escHtml(o.objeto)}</td><td style="padding:4px 10px;border-bottom:1px solid #F3E5F5;text-align:right">${o.ng}</td><td style="padding:4px 10px;border-bottom:1px solid #F3E5F5;text-align:right;color:#1B7A4E;font-weight:600">${fmtBRLs(o.ganho)}</td><td style="padding:4px 10px;border-bottom:1px solid #F3E5F5;text-align:right">${o.np}</td><td style="padding:4px 10px;border-bottom:1px solid #F3E5F5;text-align:right;color:#7B1A2E;font-weight:600">${fmtBRLs(o.perdido)}</td></tr>`).join('')}
+                      <tr style="font-weight:700"><td style="padding:4px 10px">Total</td><td style="padding:4px 10px;text-align:right">${sTot.ng}</td><td style="padding:4px 10px;text-align:right;color:#1B7A4E">${fmtBRLs(sTot.ganho)}</td><td style="padding:4px 10px;text-align:right">${sTot.np}</td><td style="padding:4px 10px;text-align:right;color:#7B1A2E">${fmtBRLs(sTot.perdido)}</td></tr></tbody>
                     </table></div>` : ''}
                   ${r.fund_fav ? `<div style="margin-bottom:${r.fund_desf?'10px':'0'}"><strong style="color:#1B7A4E">✅ Favoráveis:</strong> ${escHtml(r.fund_fav)}</div>` : ''}
                   ${r.fund_desf ? `<div><strong style="color:#7B1A2E">⚠ Desfavoráveis:</strong> ${escHtml(r.fund_desf)}</div>` : ''}
@@ -2036,21 +2036,32 @@ function renderHighlights(highlights) {
    PADRÃO DECISÓRIO — juízes e desembargadores por causa raiz
    Dados: planilha "Padrão Decisório" (aba Base de decisões), enviada no admin.
 ═══════════════════════════════════════════════════════════ */
-// Saving financeiro por objeto (Ex-Foodlover): agrupa os pedidos por objeto.
-// Ganho = valor pedido afastado (nunca negativo); perda = valor da condenação.
+// Saving financeiro por objeto (Ex-Foodlover), com base nos PEDIDOS ganhos e perdidos:
+//  - pedido improcedente = ganho, valorado pelo valor da inicial;
+//  - pedido deferido (total ou parcial) = perda, valorada pelo cálculo (valor perdido) quando existe, senão pela inicial;
+//  - extinto sem mérito e liberação de depósitos já feitos não contam como ganho nem perda.
+function savingItem(it) {
+  const res = String(it.resultado || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+  const obs = String(it.obs || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+  const ini = Number(it.inicial) || 0, per = Number(it.perdido) || 0;
+  if (res.startsWith('IMPROCEDENTE')) return { ganho: ini, perdido: 0, ng: 1, np: 0 };
+  if ((res.startsWith('DEFERIDO') || res.startsWith('PARCIALMENTE')) && !obs.includes('NAO CONTA'))
+    return { ganho: 0, perdido: per > 0 ? per : ini, ng: 0, np: 1 };
+  return { ganho: 0, perdido: 0, ng: 0, np: 0 };
+}
 function savingPorObjeto(items) {
   const m = new Map();
   (items || []).forEach(it => {
-    const o = m.get(it.objeto) || { objeto: it.objeto, inicial: 0, ganho: 0, perdido: 0 };
-    o.inicial += Number(it.inicial) || 0;
-    o.perdido += Number(it.perdido) || 0;
-    o.ganho   += Math.max(Number(it.saving) || 0, 0);
+    const x = savingItem(it);
+    if (!x.ng && !x.np) return;
+    const o = m.get(it.objeto) || { objeto: it.objeto, ganho: 0, perdido: 0, ng: 0, np: 0 };
+    o.ganho += x.ganho; o.perdido += x.perdido; o.ng += x.ng; o.np += x.np;
     m.set(it.objeto, o);
   });
   return [...m.values()];
 }
 function savingTotais(items) {
-  return savingPorObjeto(items).reduce((t, o) => ({ inicial: t.inicial + o.inicial, ganho: t.ganho + o.ganho, perdido: t.perdido + o.perdido }), { inicial: 0, ganho: 0, perdido: 0 });
+  return savingPorObjeto(items).reduce((t, o) => ({ ganho: t.ganho + o.ganho, perdido: t.perdido + o.perdido, ng: t.ng + o.ng, np: t.np + o.np }), { ganho: 0, perdido: 0, ng: 0, np: 0 });
 }
 const fmtBRLs = v => 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
