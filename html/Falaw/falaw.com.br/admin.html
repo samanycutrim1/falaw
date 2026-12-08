@@ -15554,13 +15554,46 @@ function _xlBuildKpiRows(periodId, records, decisoes, novos, suspensos1389, susp
   return rows;
 }
 
+// Aba opcional "Saving por Pedido" da planilha de decisões (Ex-Foodlover): uma linha por pedido
+// com valor na inicial, valor perdido e saving. Devolve Map: só dígitos do processo -> pedidos.
+function _xlParseSavingPedidos(wb) {
+  const shName = wb.SheetNames.find(n => _xlNormTxt(n).includes('SAVING POR PEDIDO'));
+  const map = new Map();
+  if (!shName) return map;
+  const raw = XLSX.utils.sheet_to_json(wb.Sheets[shName], { header: 1, defval: '' });
+  const hi = raw.findIndex(r => r.some(h => _xlNormTxt(h) === 'VALOR PERDIDO') && r.some(h => _xlNormTxt(h) === 'PROCESSO'));
+  if (hi < 0) return map;
+  const hdr = raw[hi].map(h => _xlNormTxt(h));
+  const col = (...ns) => hdr.findIndex(h => ns.some(n => h === n || h.startsWith(n)));
+  const iP = col('PROCESSO'), iPed = col('PEDIDO'), iObj = col('OBJETO'), iIni = col('VALOR NA INICIAL'),
+        iRes = col('RESULTADO'), iPer = col('VALOR PERDIDO'), iSav = col('SAVING'), iObs = col('OBSERVA');
+  const num = v => { if (typeof v === 'number') return v; const n = parseFloat(String(v).replace(/[^\d,.-]/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.')); return isNaN(n) ? 0 : n; };
+  raw.slice(hi + 1).forEach(r => {
+    const proc = String(r[iP] || '').trim();
+    if (!/^\d{7}-/.test(proc)) return;
+    const ini = num(r[iIni]), per = num(r[iPer]);
+    const sv = iSav >= 0 && typeof r[iSav] === 'number' ? r[iSav] : ini - per;
+    const key = proc.replace(/\D/g, '');
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push({
+      pedido: String(r[iPed] || '').trim(), objeto: String(r[iObj] || '').trim() || String(r[iPed] || '').trim(),
+      inicial: ini, resultado: String(r[iRes] || '').trim(), perdido: per, saving: sv,
+      obs: iObs >= 0 ? String(r[iObs] || '').trim() : ''
+    });
+  });
+  return map;
+}
+
 function _ifoodReadDecisoesFiles(decFiles) {
   let out = [];
   for (const df of decFiles) {
     const decRaw = XLSX.utils.sheet_to_json(df.wb.Sheets[df.wb.SheetNames[0]], { header:1, defval:'' });
     const firstRow = decRaw[0] || [];
     const skipHeader = firstRow[0] && !/^\d/.test(String(firstRow[0]).trim());
-    out = out.concat(_xlParseDecisoes(skipHeader ? decRaw.slice(1) : decRaw, skipHeader ? firstRow : null));
+    const decs = _xlParseDecisoes(skipHeader ? decRaw.slice(1) : decRaw, skipHeader ? firstRow : null);
+    const sav = _xlParseSavingPedidos(df.wb);
+    decs.forEach(d => { const it = sav.get(String(d.num_processo || '').replace(/\D/g, '')); if (it && it.length) d.saving = it; });
+    out = out.concat(decs);
   }
   return out;
 }
@@ -15578,6 +15611,7 @@ function _xlDecTableRow(d, reclamadasFallback) {
     fund_fav:     d.fund_fav || '',
     fund_desf:    d.fund_desf || '',
   };
+  if (d.saving && d.saving.length) row.saving = d.saving;
   if (reclamadasFallback !== undefined) row.reclamadas = _xlParseEntityList(d.reclamada || reclamadasFallback || '');
   return row;
 }
@@ -15603,7 +15637,9 @@ async function _ifoodSaveDecisionTables(periodId, decs) {
     novos.forEach(d => {
       const prev = merged.get(d.num_processo);
       const fallback = a.extra.show_reclamadas ? ((prev && prev.reclamadas) || []).join('; ') : undefined;
-      merged.set(d.num_processo, _xlDecTableRow(d, fallback));
+      const nr = _xlDecTableRow(d, fallback);
+      if (!nr.saving && prev && prev.saving) nr.saving = prev.saving; // mantém o saving já salvo se a nova planilha não trouxer a aba
+      merged.set(d.num_processo, nr);
     });
     const row = {
       id: old ? old.id : ifoodId(), period_id: periodId, tab_key: a.tabKey, kpi_key: a.kpiKey,
