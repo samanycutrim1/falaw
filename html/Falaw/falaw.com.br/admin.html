@@ -2982,7 +2982,7 @@ Ex: 0020123-64.2024.5.04.0382 - JOÃO SILVA (Deserção)"></textarea>
             <p class="cfg-hint" style="margin-top:6px;">Cole aqui a URL do Apps Script implantado na conta <strong>ferrazandrade@falaw.com.br</strong>. Usado para enviar notificações e newsletters diretamente pelo Gmail da Falaw.</p>
           </div>
           <div class="form-field">
-            <label>Senha do Escritório — <span style="font-weight:400;font-size:11px;font-family:var(--f-mono)">audiencias@falaw.com.br</span></label>
+            <label>Senha do Escritório (login compartilhado desativado)</label>
             <input type="password" id="cfg-esc-pwd1" placeholder="Nova senha (mín. 8 caracteres)" autocomplete="new-password" maxlength="128" />
             <input type="password" id="cfg-esc-pwd2" placeholder="Repita a nova senha" autocomplete="new-password" maxlength="128" style="margin-top:8px;" />
             <div style="margin-top:8px;"><button type="button" class="btn btn-secondary" onclick="changeEscritorioPassword()">Alterar senha do escritório</button></div>
@@ -3921,17 +3921,21 @@ function _checkLock() {
 /* ─── ACESSO INDIVIDUAL (Supabase Auth + tabela equipe_acessos) ───────────
    Papéis: 'superadmin' (marca app_metadata.superadmin no Supabase),
            'membro' (tipo admin com abas liberadas), 'restrito' (legado).    */
+const ADMIN_EMAIL = 'admin@falaw.com.br';
 async function _resolverAcessoSupabase(sb, authEmail) {
   // Compatibilidade — REMOVER na fase 5: conta Supabase sem registro em equipe_acessos.
   const legado = () => {
-    const RESTRITOS = ['audiencias@falaw.com.br'];
-    return { ok: true, perfil: 'legado', role: RESTRITOS.includes(authEmail.toLowerCase()) ? 'restrito' : 'superadmin', abas: [], mustChange: false };
+    if (authEmail.toLowerCase() === ADMIN_EMAIL) return { ok: true, perfil: 'legado', role: 'superadmin', abas: [], mustChange: false };
+    return { ok: false, msg: 'Este e-mail não tem acesso ao admin. Peça à administração para liberar o seu e-mail na aba Equipe.' };
   };
   if (!window.FalawAcesso) return legado();
   const r = await FalawAcesso.meuAcesso(sb);
   if (!r.ok || !r.data) return legado();
   const a = r.data;
-  if (a.superadmin) return { ok: true, perfil: 'superadmin', role: 'superadmin', abas: [], mustChange: false };
+  if (a.superadmin) {
+    if (authEmail.toLowerCase() !== ADMIN_EMAIL) return { ok: false, msg: 'O acesso de superadmin exige o e-mail ' + ADMIN_EMAIL + '.' };
+    return { ok: true, perfil: 'superadmin', role: 'superadmin', abas: [], mustChange: false };
+  }
   if (!a.ativo) return { ok: false, msg: 'Seu acesso está desativado. Procure a administração.' };
   if (a.tipo !== 'admin') return { ok: false, msg: 'Seu acesso é ao dashboard do escritório, em falaw.com.br/cliente.' };
   return { ok: true, perfil: 'membro', role: 'membro', abas: a.abas || [], mustChange: !!a.must_change, equipeId: a.equipe_id || '' };
@@ -4115,46 +4119,19 @@ async function doLogin() {
   const inputHash  = await _sha256(pwd);
   const storedHash = await _getStoredHash();
 
-  // Senha exclusiva para audiencias@falaw.com.br (perfil restrito)
-  // Funciona independentemente do e-mail digitado no formulário
-  const HASH_AUDIENCIAS = 'dec67595de43cf8c52afabb10ef3e1b261c91d4d01aadae497cb52c3e9367b96';
-  if (inputHash === HASH_AUDIENCIAS) {
-    _setLock({ attempts: 0, lockedUntil: 0 });
-    sessionStorage.setItem('fa_admin_session', String(Date.now()));
-    sessionStorage.removeItem('fa_admin_supabase_auth');
-    sessionStorage.setItem('fa_admin_role', 'restrito');
-    _savePersistIfChecked('restrito', false);
-    sessionStorage.removeItem('fa_admin_perfil'); setTimeout(_perfilAdminPintar, 0);
-    document.getElementById('login-screen').style.display = 'none';
-    document.getElementById('admin-shell').style.display = 'block';
-    _mencaoIniciarBalao();
-    errEl.style.display = 'none';
-    applyRoleRestrictions();
-    seedData();
-    loadArticlesFromGitHub().then(renderBlog);
-    renderEquipe();
-    loadNewsletterFromSupabase().then(renderNewsletter);
-    loadContatoFromSupabase().then(renderContato);
-    loadConfig();
-    loadNotifBadges();
-    return;
-  }
-
   if (inputHash === storedHash) {
     _setLock({ attempts: 0, lockedUntil: 0 });
     sessionStorage.setItem('fa_admin_session', String(Date.now()));
     sessionStorage.removeItem('fa_admin_supabase_auth');
-    // Aplica papel também no login por hash (cobre outros e-mails restritos sem conta Supabase Auth)
-    const EMAILS_RESTRITOS_HASH = ['audiencias@falaw.com.br'];
-    const hashRole = EMAILS_RESTRITOS_HASH.includes(authEmail.toLowerCase()) ? 'restrito' : 'superadmin';
-    // Bloqueia audiencias@falaw.com.br de entrar pela senha compartilhada
-    if (authEmail.toLowerCase() === 'audiencias@falaw.com.br') {
+    // Senha compartilhada vale só para o admin@falaw.com.br; os demais entram com o e-mail individual
+    if (authEmail.toLowerCase() !== ADMIN_EMAIL) {
       const lock2 = _getLock(); lock2.attempts++;
       _setLock(lock2);
-      errEl.textContent = 'Senha incorreta.';
+      errEl.textContent = 'Entre com o seu e-mail individual (o admin usa admin@falaw.com.br).';
       errEl.style.display = 'block';
       return;
     }
+    const hashRole = 'superadmin';
     sessionStorage.setItem('fa_admin_role', hashRole);
     _savePersistIfChecked(hashRole, false);
     sessionStorage.removeItem('fa_admin_perfil'); setTimeout(_perfilAdminPintar, 0);
@@ -10007,7 +9984,7 @@ async function notifyEscritorioPauta(pautaRows, periodoDE, periodoATE) {
       A pauta completa de todos os clientes referente ao período <strong>${periodo}</strong> está disponível no portal interno.
     </p>
     <p style="font-family:Georgia,serif;font-size:16px;line-height:1.8;color:#1a1a1a;margin:0 0 32px 0;">
-      Acesse com <strong>audiencias@falaw.com.br</strong> para visualizar todas as audiências, registrar orientações e observações.
+      Acesse com o seu e-mail individual para visualizar todas as audiências, registrar orientações e observações.
     </p>
     <table cellpadding="0" cellspacing="0" style="margin-bottom:36px;"><tr>
       <td style="background:#0D2B5E;border-radius:3px;">

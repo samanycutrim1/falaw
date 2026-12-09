@@ -437,38 +437,13 @@ async function handleLogin(e) {
 
   const clients = getClients();
 
-  // Login especial: escritório de audiências
+  // O login compartilhado do escritório foi desativado: cada pessoa entra com o seu próprio e-mail.
   if (email === 'audiencias@falaw.com.br') {
-    const HASH_ESC = window.SB_ESCRITORIO_PWD_HASH || 'b4eb89f661687c4f1896df9c720b43f6dc34f58b165d89898f9ca03db44fc717';
-    const inputHash = await _sha256(code);
-    if (inputHash === HASH_ESC) {
-      _setCLILock({ attempts: 0, lockedUntil: 0 });
-      sessionStorage.setItem('falaw_session', JSON.stringify({
-        id: 'escritorio',
-        name: 'Escritório',
-        company: 'Falaw Advogados',
-        email: 'audiencias@falaw.com.br',
-        isEscritorio: true,
-        loginAt: new Date().toISOString()
-      }));
-      window.location.href = 'dashboard.html';
-      return;
-    } else {
-      const l = _getCLILock();
-      l.attempts++;
-      if (l.attempts >= _CLI_MAX) {
-        l.lockedUntil = Date.now() + _CLI_LOCKOUT_MS;
-        l.attempts = 0;
-        err.textContent = 'Muitas tentativas. Acesso bloqueado por 15 minutos.';
-      } else {
-        err.textContent = `Senha inválida. ${_CLI_MAX - l.attempts} tentativa(s) restante(s).`;
-      }
-      _setCLILock(l);
-      err.classList.add('show');
-      btn.disabled = false;
-      btn.textContent = 'Entrar';
-      return;
-    }
+    err.textContent = 'Este login compartilhado foi desativado. Entre com o seu e-mail individual.';
+    err.classList.add('show');
+    btn.disabled = false;
+    btn.textContent = 'Entrar';
+    return;
   }
 
   const client  = clients.find(c => c.email.toLowerCase() === email && c.code === code);
