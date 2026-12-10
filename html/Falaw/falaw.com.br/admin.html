@@ -11607,8 +11607,11 @@ async function cliDashSaveExcel() {
       const cidxRep = clients.findIndex(c => c.id === _cliDashClientId);
       if (cidxRep >= 0 && _cliExcelData && _cliExcelData.file) {
         // Verificar se período já foi publicado (evita duplicatas)
-        const alreadyPublished = (clients[cidxRep].reports || []).some(r => r.dashPeriodId === periodId);
+        // Se já existe mas sem arquivo na nuvem (upload falhou antes), republica reaproveitando o id
+        const existingRep = (clients[cidxRep].reports || []).find(r => r.dashPeriodId === periodId);
+        const alreadyPublished = !!(existingRep && existingRep.fileUrl);
         if (!alreadyPublished) {
+          if (existingRep) clients[cidxRep].reports = clients[cidxRep].reports.filter(r => r !== existingRep);
           // Ler o arquivo como DataURL para armazenar localmente
           const repFileData = await new Promise((resolve, reject) => {
             const rdr = new FileReader();
@@ -11619,17 +11622,18 @@ async function cliDashSaveExcel() {
               : _cliExcelData.file);
           });
           let repFileUrl = null;
+          const repId = existingRep ? existingRep.id : cliUID();
           if (getSB() || ghToken()) {
-            const repId = cliUID();
             repFileUrl = await sbUploadReport(repId, _cliExcelData.file.name, repFileData).catch(() => null);
           }
+          if (!repFileUrl) showToast('⚠️ Falha ao enviar o Excel para a nuvem: o cliente NÃO conseguirá baixá-lo. Verifique o bucket "reports" do Supabase e reenvie.');
           // Buscar label do período
           const { data: periodsList2 } = await cliDashApi(`/api/client-dash/${encodeURIComponent(_cliDashClientId)}/periods`);
           const repPeriodLabel = ((periodsList2 || []).find(p => p.id === periodId) || {}).label
                               || ((periodsList2 || []).find(p => p.id === periodId) || {}).month_year
                               || periodId;
           const repEntry = {
-            id: cliUID(),
+            id: repId,
             title: `Dashboard ${repPeriodLabel}`,
             period: repPeriodLabel,
             description: `Publicado automaticamente via upload de Excel (${filename}${_cliExcelData.filename2 ? ' + ' + _cliExcelData.filename2 : ''})`,

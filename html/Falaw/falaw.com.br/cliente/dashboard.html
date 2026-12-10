@@ -1141,7 +1141,7 @@ async function downloadReport(report) {
       setTimeout(() => URL.revokeObjectURL(url), 10000);
     } catch { alert('Erro ao baixar o arquivo. Tente novamente.'); }
   } else {
-    alert('Arquivo não disponível.');
+    alert('O arquivo Excel deste período ainda não foi disponibilizado para download. Entre em contato com a Falaw para que ele seja reenviado. Enquanto isso, você pode usar o botão PDF.');
   }
 }
 
