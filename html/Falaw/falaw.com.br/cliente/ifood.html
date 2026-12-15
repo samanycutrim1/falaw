@@ -1288,14 +1288,6 @@ async function renderCharts(tabKey, kpis) {
         const uid = canvasId + '_dec';
         // Coluna da reclamada: aparece sempre que algum processo da tabela tiver reclamada informada
         const showRec = !!cfg.show_reclamadas || rows.some(r => (r.reclamadas || []).length);
-        const recCount = {};
-        rows.forEach(r => (r.reclamadas || []).forEach(e => { recCount[e] = (recCount[e] || 0) + 1; }));
-        const recList = Object.entries(recCount).sort((a, b) => b[1] - a[1]);
-        const recStrip = (showRec && recList.length) ? `
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;background:#F4F6FA;border-left:3px solid #0D2B5E;border-radius:4px">
-            <span style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#0D2B5E">Reclamadas neste período</span>
-            ${recList.map(([e, n]) => `<span style="background:#0D2B5E;color:#fff;border-radius:4px;padding:3px 10px;font-size:12px;font-weight:700">${escHtml(e)} <span style="opacity:.75;font-weight:500">· ${n}</span></span>`).join('')}
-          </div>` : '';
         const hasSav = rows.some(r => r.saving && r.saving.length);
         const sumSav = rows.reduce((t, r) => { const x = savingTotais(r.saving); return { ganho: t.ganho + x.ganho, perdido: t.perdido + x.perdido, n: t.n + ((r.saving && r.saving.length) ? 1 : 0) }; }, { ganho: 0, perdido: 0, n: 0 });
         const savStrip = hasSav ? `
@@ -1304,7 +1296,7 @@ async function renderCharts(tabKey, kpis) {
             <div style="flex:1;min-width:200px;background:#F5E6EA;border-radius:6px;padding:10px 14px"><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#7B1A2E">Total perdido (pedidos deferidos)</div><div style="font-size:18px;font-weight:700;color:#7B1A2E">${fmtBRLs(sumSav.perdido)}</div></div>
             <div style="flex:1;min-width:200px;background:#F3E5F5;border-radius:6px;padding:10px 14px"><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#4A0080">Processos com saving apurado</div><div style="font-size:18px;font-weight:700;color:#4A0080">${sumSav.n}</div></div>
           </div>` : '';
-        wrap.innerHTML = recStrip + savStrip + `
+        wrap.innerHTML = savStrip + `
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:6px">
             <span style="font-size:12px;color:#555">${rows.length} decis${rows.length===1?'ão':'ões'} registradas</span>
             <div style="display:flex;gap:6px">
