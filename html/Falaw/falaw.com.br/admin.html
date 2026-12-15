@@ -14153,6 +14153,15 @@ function _xlParseDecisoes(rawRows, headerRow) {
   const c = (r, i) => String(r[i] ?? '').trim();
   const hdr = (headerRow || []).map(h => _xlNormTxt(h));
   const iReclamada = hdr.findIndex(h => h.startsWith('RECLAMADA') || h.includes('POLO PASSIVO') || h.includes('EMPRESAS DO POLO'));
+  // Colunas de fundamento localizadas pelo cabeçalho (a coluna da reclamada pode estar entre elas);
+  // sem cabeçalho, usa as posições 7 e 8 e pula a coluna da reclamada se ela cair em uma delas.
+  let iFav = hdr.findIndex(h => h.includes('FUND') && h.includes('FAV') && !h.includes('DESF'));
+  let iDesf = hdr.findIndex(h => h.includes('FUND') && h.includes('DESF'));
+  if (iFav < 0 && iDesf < 0) {
+    const free = [7, 8, 9, 10].filter(i => i !== iReclamada);
+    iFav = free[0]; iDesf = free[1];
+  }
+  const sameText = (a, b) => a && b && _xlNormTxt(a) === _xlNormTxt(b);
   // Detecta formato pelo primeiro dado: se col 2 parece TRT (número) ou causa raiz (texto)
   const firstData = rawRows.find(r => r && r[0] && String(r[0]).trim());
   const hasReclamante = firstData && /^\d+$/.test(String(firstData[2]||'').trim().replace(/[^\d]/g,'').slice(0,4));
@@ -14167,8 +14176,8 @@ function _xlParseDecisoes(rawRows, headerRow) {
         tipo:         _xlExtractDecTipo(c(r,4)),
         juiz_relator: c(r,5),
         varaturma:    c(r,6),
-        fund_fav:     c(r,7),
-        fund_desf:    c(r,8),
+        fund_fav:     sameText(c(r,iFav), iReclamada >= 0 ? c(r,iReclamada) : '') ? '' : c(r,iFav),
+        fund_desf:    sameText(c(r,iDesf), iReclamada >= 0 ? c(r,iReclamada) : '') ? '' : c(r,iDesf),
         reclamada:    iReclamada >= 0 ? c(r,iReclamada) : '',
       };
     } else {

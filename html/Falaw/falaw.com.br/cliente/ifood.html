@@ -1337,7 +1337,14 @@ async function renderCharts(tabKey, kpis) {
                 const hasSavR = r.saving && r.saving.length;
                 const sObj = hasSavR ? savingPorObjeto(r.saving) : [];
                 const sTot = hasSavR ? savingTotais(r.saving) : null;
-                const hasFunds = r.fund_fav || r.fund_desf || hasSavR;
+                // Resumo único: ignora texto que seja só o nome da reclamada e mostra apenas o texto que
+                // corresponde ao resultado da decisão (sem rótulo Favoráveis/Desfavoráveis).
+                const _norm = t => String(t || '').trim().toLowerCase();
+                const _isRec = t => (r.reclamadas || []).some(e => _norm(e) === _norm(t));
+                const ff = _isRec(r.fund_fav) ? '' : (r.fund_fav || '');
+                const fd = _isRec(r.fund_desf) ? '' : (r.fund_desf || '');
+                const resumo = r.classe === 'D' ? (fd || ff) : (ff || fd);
+                const hasFunds = resumo || hasSavR;
                 const expandId = uid + '_exp_' + ri;
                 return `<tr style="${rowBg}" onclick="document.getElementById('${expandId}').classList.toggle('open')">
                   <td style="text-align:center;font-size:12px;${arrow}">${hasFunds ? '▸' : ''}</td>
@@ -1357,13 +1364,12 @@ async function renderCharts(tabKey, kpis) {
                       <tbody>${sObj.map(o => `<tr><td style="padding:4px 10px;border-bottom:1px solid #F3E5F5">${escHtml(o.objeto)}</td><td style="padding:4px 10px;border-bottom:1px solid #F3E5F5;text-align:right">${o.ng}</td><td style="padding:4px 10px;border-bottom:1px solid #F3E5F5;text-align:right;color:#1B7A4E;font-weight:600">${fmtBRLs(o.ganho)}</td><td style="padding:4px 10px;border-bottom:1px solid #F3E5F5;text-align:right">${o.np}</td><td style="padding:4px 10px;border-bottom:1px solid #F3E5F5;text-align:right;color:#7B1A2E;font-weight:600">${fmtBRLs(o.perdido)}</td></tr>`).join('')}
                       <tr style="font-weight:700"><td style="padding:4px 10px">Total</td><td style="padding:4px 10px;text-align:right">${sTot.ng}</td><td style="padding:4px 10px;text-align:right;color:#1B7A4E">${fmtBRLs(sTot.ganho)}</td><td style="padding:4px 10px;text-align:right">${sTot.np}</td><td style="padding:4px 10px;text-align:right;color:#7B1A2E">${fmtBRLs(sTot.perdido)}</td></tr></tbody>
                     </table></div>` : ''}
-                  ${r.fund_fav ? `<div style="margin-bottom:${r.fund_desf?'10px':'0'}"><strong style="color:#1B7A4E">✅ Favoráveis:</strong> ${escHtml(r.fund_fav)}</div>` : ''}
-                  ${r.fund_desf ? `<div><strong style="color:#7B1A2E">⚠ Desfavoráveis:</strong> ${escHtml(r.fund_desf)}</div>` : ''}
+                  ${resumo ? `<div><strong style="color:#0D2B5E">Resumo:</strong> ${escHtml(resumo)}</div>` : ''}
                 </td></tr>` : ''}`;
               }).join('')}
             </tbody>
           </table></div>
-          <div style="font-size:10px;color:#999;margin-top:8px">▸ Clique em qualquer linha para expandir os fundamentos.</div>`;
+          <div style="font-size:10px;color:#999;margin-top:8px">▸ Clique em qualquer linha para expandir o resumo.</div>`;
         return;
       }
 
