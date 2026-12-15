@@ -14796,7 +14796,7 @@ function _xlPadraoKpiRow(periodId, padraoData, sortOrder) {
   };
 }
 
-function _xlBuildKpiRows(periodId, records, decisoes, novos, suspensos1389, suspensos1391, suspensos300, decisoesTabela, julgadoresData, encerradosData, valoresElevadosData, prevPeriodData, acordosData, suspensos59, padraoData, periodMonthYear) {
+function _xlBuildKpiRows(periodId, records, decisoes, novos, suspensos1389, suspensos1391, suspensos300, decisoesTabela, julgadoresData, encerradosData, valoresElevadosData, prevPeriodData, acordosData, suspensos59, padraoData, periodMonthYear, encAno) {
   // decisoesTabela: decisões do arquivo separado — aparecem apenas nas tabelas, não nos contadores
   // julgadoresData: linhas da aba Julgadores — usadas para table_fund_vg
   decisoesTabela    = decisoesTabela    || [];
@@ -14962,6 +14962,92 @@ function _xlBuildKpiRows(periodId, records, decisoes, novos, suspensos1389, susp
     const improcedentes = encerradosData.filter(r => r.motivo && r.motivo.toUpperCase().includes('IMPROCEDENTE'));
     if (improcedentes.length) {
       push('visao-geral','enc_improcedentes','Encerrados — Improcedentes',_xlFmtBr(improcedentes.length),'encerrados');
+    }
+  }
+
+  // ── ENCERRADOS NO ANO — acumulado dos períodos do ano, por causa raiz e por motivo ──
+  // Fonte: aba ENCERRADOS do período atual + o que já foi salvo nos períodos anteriores do mesmo ano.
+  const _encAnoLabel = cr => { const t = _XL_CR_TABS.find(t => t.cr === _xlCanonCR(cr)); return t ? t.label : (String(cr || '').trim() || 'Outros'); };
+  const _encAnoPorCR = {};       // label da causa raiz -> total no ano
+  const _encAnoPorCRTab = {};    // tabKey -> { total, motivos: {label:n}, temRows }
+  if (encAno && ((encAno.rows || []).length || (encAno.aggs || []).length)) {
+    const ano = encAno.ano;
+    const motC = {}, motLabel = {}, crMot = {};   // crMot: motivo(chave) -> { crLabel: n }
+    const motKey = m => _xlNormTxt(m) || 'NAO INFORMADO';
+    const addMot = (m, n, crLabel) => {
+      const k = motKey(m);
+      if (!motLabel[k]) motLabel[k] = String(m || '').trim() || 'Não informado';
+      motC[k] = (motC[k] || 0) + n;
+      if (crLabel) { crMot[k] = crMot[k] || {}; crMot[k][crLabel] = (crMot[k][crLabel] || 0) + n; }
+    };
+    (encAno.rows || []).forEach(r => {
+      const crL = _encAnoLabel(r.cr);
+      _encAnoPorCR[crL] = (_encAnoPorCR[crL] || 0) + 1;
+      addMot(r.motivo, 1, crL);
+      const tab = _XL_CR_TABS.find(t => t.label === crL);
+      if (tab) {
+        const t = _encAnoPorCRTab[tab.tabKey] = _encAnoPorCRTab[tab.tabKey] || { total: 0, motivos: {}, temRows: false };
+        t.total++; t.temRows = true;
+        const mk = motKey(r.motivo);
+        t.motivos[motLabel[mk]] = (t.motivos[motLabel[mk]] || 0) + 1;
+      }
+    });
+    // Meses antigos que só têm os gráficos agregados salvos (sem as linhas): soma os agregados
+    let aggSemDetalhe = 0;
+    (encAno.aggs || []).forEach(a => {
+      let somaCausa = 0, somaMot = 0;
+      Object.entries(a.causa || {}).forEach(([l, n]) => {
+        const crL = _encAnoLabel(l); somaCausa += n;
+        _encAnoPorCR[crL] = (_encAnoPorCR[crL] || 0) + n;
+        const tab = _XL_CR_TABS.find(t => t.label === crL);
+        if (tab) { const t = _encAnoPorCRTab[tab.tabKey] = _encAnoPorCRTab[tab.tabKey] || { total: 0, motivos: {}, temRows: false }; t.total += n; }
+      });
+      Object.entries(a.motivo || {}).forEach(([m, n]) => { somaMot += n; addMot(m, n, null); });
+      if (somaCausa > somaMot) aggSemDetalhe += (somaCausa - somaMot);
+    });
+    if (aggSemDetalhe > 0) { motLabel['__OUTROS__'] = 'Outros motivos (meses sem detalhe)'; motC['__OUTROS__'] = aggSemDetalhe; }
+
+    const totalAno = Object.values(_encAnoPorCR).reduce((s, n) => s + n, 0);
+    const _MES_AB = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+    const mesesNum = (encAno.meses || []).map(m => parseInt(String(m).slice(5, 7), 10)).filter(n => n >= 1 && n <= 12).sort((a, b) => a - b);
+    const cobertura = mesesNum.length
+      ? (mesesNum.length === 1 ? _MES_AB[mesesNum[0] - 1] : `${_MES_AB[mesesNum[0] - 1]} a ${_MES_AB[mesesNum[mesesNum.length - 1] - 1]}`) + '/' + ano
+      : String(ano);
+
+    if (totalAno > 0) {
+      push('visao-geral','enc_ano_total',`Encerrados em ${ano}`,_xlFmtBr(totalAno),`processos (${cobertura})`);
+
+      // Gráfico por causa raiz — também carrega as linhas acumuladas para os próximos períodos
+      const crTop = Object.entries(_encAnoPorCR).sort((a, b) => b[1] - a[1]);
+      const crCfg = _xlChartDoughnut(crTop.map(([l, n]) => `${l} (${n})`), crTop.map(([, n]) => n));
+      crCfg.falaw_meta = { enc_rows: encAno.rows || [], enc_aggs: encAno.aggs || [], enc_meses: encAno.meses || [] };
+      push('visao-geral','chart_enc_ano_causa',`Encerrados em ${ano} por Causa Raiz`,_xlFmtBr(totalAno),'encerrados no ano',
+        crCfg, `Encerrados em ${ano} por Causa Raiz — ${_xlFmtBr(totalAno)} processos (${cobertura})`);
+
+      // Gráfico por motivo de encerramento
+      const motTop = Object.entries(motC).sort((a, b) => b[1] - a[1]).slice(0, 12);
+      if (motTop.length) {
+        const motCfg = _xlChartBar(motTop.map(([k]) => motLabel[k]), motTop.map(([, n]) => n), 'Processos', '#0D2B5E', true);
+        motCfg.falaw_meta = { axisLabelMax: 44 };
+        push('visao-geral','chart_enc_ano_motivo',`Encerrados em ${ano} por Motivo`,'','',
+          motCfg, `Encerrados em ${ano} por Motivo de Encerramento (${cobertura})`);
+      }
+
+      // Motivo × causa raiz (empilhado) — só com as linhas detalhadas
+      const crLabelsRows = [...new Set((encAno.rows || []).map(r => _encAnoLabel(r.cr)))];
+      const motRows = Object.keys(crMot).sort((a, b) => Object.values(crMot[b]).reduce((s, n) => s + n, 0) - Object.values(crMot[a]).reduce((s, n) => s + n, 0)).slice(0, 8);
+      if (crLabelsRows.length >= 2 && motRows.length) {
+        const pal = ['#7B1A2E','#0D2B5E','#0F9E76','#B7791F','#1A4080','#5B7FA6'];
+        push('visao-geral','chart_enc_ano_causa_motivo',`Encerrados em ${ano} — Motivo por Causa Raiz`,'','',{
+          type:'bar',
+          data:{ labels: motRows.map(k => motLabel[k]), datasets: crLabelsRows.map((cl, i) => ({
+            label: cl, data: motRows.map(k => (crMot[k] || {})[cl] || 0), backgroundColor: pal[i % pal.length], borderRadius: 2, stack: 'stk' })) },
+          options:{ indexAxis:'y', responsive:true, maintainAspectRatio:false,
+            plugins:{ legend:{ position:'bottom', labels:{ font:{ family:'IBM Plex Mono', size:10 }, boxWidth:14 } }, tooltip:{ mode:'index', intersect:false } },
+            scales:{ x:{ stacked:true, beginAtZero:true, ticks:{ precision:0, font:{ family:'IBM Plex Mono', size:10 } } }, y:{ stacked:true, grid:{ display:false }, ticks:{ font:{ family:'IBM Plex Mono', size:10 } } } } },
+          falaw_meta:{ axisLabelMax: 44 }
+        }, `Encerrados em ${ano} — Motivo de Encerramento por Causa Raiz`);
+      }
     }
   }
 
@@ -15341,7 +15427,8 @@ function _xlBuildKpiRows(periodId, records, decisoes, novos, suspensos1389, susp
     const tSusp300  = cr === 'EX-FOODLOVER' ? susp300 : [];
     const tSusp59   = susp59.filter(s=>_xlCanonCR(String(s.causa_raiz||''))===cr);
     const tSusp = tSusp1389.length + tSusp1291.length + tSusp300.length + tSusp59.length;
-    if (!recs.length && !decs.length && !tSusp) continue;
+    const crDecsTab = decisoesTodasTabelas.filter(d => _xlCanonCR(d.causa_raiz) === cr);
+    if (!recs.length && !decs.length && !tSusp && !crDecsTab.length) continue;
     const ta = recs.filter(r=>r.status==='ativo').length;
     const te = recs.filter(r=>r.status==='encerrado').length;
     const tf = decs.filter(d=>_xlClassifyDec(d.resultado)==='F').length;
@@ -15350,6 +15437,19 @@ function _xlBuildKpiRows(periodId, records, decisoes, novos, suspensos1389, susp
     push(tabKey,'total','Total de Processos',_xlFmtBr(recs.length),'processos');
     push(tabKey,'ativos','Processos Ativos',_xlFmtBr(ta),'ativos');
     push(tabKey,'encerrados','Processos Encerrados',_xlFmtBr(te),'encerrados');
+    {
+      const ea = _encAnoPorCRTab[tabKey];
+      if (ea && ea.total > 0) {
+        push(tabKey,'enc_ano',`Encerrados em ${encAno.ano}`,_xlFmtBr(ea.total),'processos no ano');
+        const eaTop = _xlTopN(ea.motivos, 10);
+        if (ea.temRows && eaTop.length) {
+          const eaCfg = _xlChartBar(eaTop.map(([l])=>l), eaTop.map(([,v])=>v), 'Processos', '#0D2B5E', true);
+          eaCfg.falaw_meta = { axisLabelMax: 44 };
+          push(tabKey,'chart_enc_ano_motivo',`Encerrados em ${encAno.ano} por Motivo`,'','', eaCfg,
+            `Encerrados em ${encAno.ano} por Motivo de Encerramento — ${label}`);
+        }
+      }
+    }
     if(tSusp>0) push(tabKey,'suspensos','Processos Suspensos',_xlFmtBr(tSusp),'suspensos');
 
     // Tabela de suspensos por tema
@@ -15464,30 +15564,21 @@ function _xlBuildKpiRows(periodId, records, decisoes, novos, suspensos1389, susp
 
 
 
-    // Tabela demonstrativa de decisões — somente Ex-Foodlover
-    if (tabKey === 'ex-foodlover') {
-      const exDecs = decisoesTodasTabelas.filter(d => d.causa_raiz === 'EX-FOODLOVER');
-      if (exDecs.length) {
-        push(tabKey,'table_dec_exfl','Decisões do Período','','',{
-          type:'table_decisions',
-          rows: exDecs.map(d => _xlDecTableRow(d))
-        }, 'Tabela Demonstrativa — Decisões do Período');
-      }
-    }
-
-    // Tabela de decisões com as empresas do polo passivo — somente Terceirização.
-    // Usa a coluna "Reclamada" da planilha de decisões; sem ela, os co-réus da planilha principal.
-    if (tabKey === 'terceirizacao') {
-      const _procKey = v => String(v || '').replace(/\D/g, '');
-      const coReusByProc = new Map();
-      recs.forEach(r => { if (r.co_reus) coReusByProc.set(_procKey(r.num_processo), r.co_reus); });
-      const tercDecs = decisoesTodasTabelas.filter(d => d.causa_raiz === 'TERCEIRIZAÇÃO');
-      if (tercDecs.length) {
-        push(tabKey,'table_dec_terc','Decisões — Empresas no Polo Passivo','','',{
-          type:'table_decisions',
-          show_reclamadas: true,
-          rows: tercDecs.map(d => _xlDecTableRow(d, coReusByProc.get(_procKey(d.num_processo)) || ''))
-        }, 'Decisões do Período — Empresas no Polo Passivo');
+    // Tabela demonstrativa de decisões — todas as causas raiz (mesmo formato do Ex-Foodlover).
+    // A coluna "Reclamada(s)" aparece quando há reclamada: coluna "Reclamada" da planilha de decisões
+    // ou, nas demais causas raiz, os co-réus da planilha principal do mesmo processo.
+    if (crDecsTab.length) {
+      const dt = _XL_DEC_TABLES.find(t => t.cr === cr);
+      if (dt) {
+        const _procKey = v => String(v || '').replace(/\D/g, '');
+        const coReusByProc = new Map();
+        if (cr !== 'EX-FOODLOVER') recs.forEach(r => { if (r.co_reus) coReusByProc.set(_procKey(r.num_processo), r.co_reus); });
+        const tblRows = crDecsTab.map(d => _xlDecTableRow(d, coReusByProc.get(_procKey(d.num_processo)) || ''));
+        push(tabKey, dt.kpiKey, dt.rowLabel, '', '', {
+          type: 'table_decisions',
+          show_reclamadas: tblRows.some(r => (r.reclamadas || []).length > 0),
+          rows: tblRows
+        }, dt.title);
       }
     }
 
@@ -15580,6 +15671,15 @@ function _ifoodReadDecisoesFiles(decFiles) {
   return out;
 }
 
+// Tabelas de decisões por causa raiz (uma por aba do dashboard do cliente)
+const _XL_DEC_TABLES = [
+  { cr: 'ENTREGADOR NUVEM',         tabKey: 'nuvem',         kpiKey: 'table_dec_nuvem', rowLabel: 'Decisões do Período', title: 'Tabela Demonstrativa — Decisões do Período — Nuvem' },
+  { cr: 'ENTREGADOR OL',            tabKey: 'op-logistico',  kpiKey: 'table_dec_ol',    rowLabel: 'Decisões do Período', title: 'Tabela Demonstrativa — Decisões do Período — Op. Logístico' },
+  { cr: 'EX-FOODLOVER',             tabKey: 'ex-foodlover',  kpiKey: 'table_dec_exfl',  rowLabel: 'Decisões do Período', title: 'Tabela Demonstrativa — Decisões do Período' },
+  { cr: 'TERCEIRIZAÇÃO',            tabKey: 'terceirizacao', kpiKey: 'table_dec_terc',  rowLabel: 'Decisões — Empresas no Polo Passivo', title: 'Decisões do Período — Empresas no Polo Passivo' },
+  { cr: 'ENTREGADOR - MARKETPLACE', tabKey: 'marketplace',   kpiKey: 'table_dec_mkt',   rowLabel: 'Decisões do Período', title: 'Tabela Demonstrativa — Decisões do Período — Marketplace' },
+];
+
 function _xlDecTableRow(d, reclamadasFallback) {
   const row = {
     num_processo: d.num_processo,
@@ -15598,16 +15698,12 @@ function _xlDecTableRow(d, reclamadasFallback) {
   return row;
 }
 
-// Atualiza só as tabelas de decisões (Ex-Foodlover e Terceirização) a partir da planilha
+// Atualiza só as tabelas de decisões (todas as causas raiz) a partir da planilha
 // de decisões, juntando com as linhas já salvas no período (a mais nova vale por processo).
 async function _ifoodSaveDecisionTables(periodId, decs) {
-  const alvos = [
-    { cr: 'EX-FOODLOVER',  tabKey: 'ex-foodlover',  kpiKey: 'table_dec_exfl', label: 'Decisões do Período', title: 'Tabela Demonstrativa — Decisões do Período', extra: {} },
-    { cr: 'TERCEIRIZAÇÃO', tabKey: 'terceirizacao', kpiKey: 'table_dec_terc', label: 'Decisões — Empresas no Polo Passivo', title: 'Decisões do Período — Empresas no Polo Passivo', extra: { show_reclamadas: true } },
-  ];
   const resumo = [];
-  for (const a of alvos) {
-    const novos = decs.filter(d => d.causa_raiz === a.cr);
+  for (const a of _XL_DEC_TABLES) {
+    const novos = decs.filter(d => _xlCanonCR(d.causa_raiz) === a.cr);
     if (!novos.length) continue;
     const { data: cur, error: curErr } = await ifoodApi('/api/ifood/kpis?periodId=' + encodeURIComponent(periodId) + '&tabKey=' + encodeURIComponent(a.tabKey));
     if (curErr) throw new Error(curErr.message);
@@ -15618,22 +15714,82 @@ async function _ifoodSaveDecisionTables(periodId, decs) {
     ((oldCd && oldCd.rows) || []).forEach(r => merged.set(r.num_processo, r));
     novos.forEach(d => {
       const prev = merged.get(d.num_processo);
-      const fallback = a.extra.show_reclamadas ? ((prev && prev.reclamadas) || []).join('; ') : undefined;
+      const fallback = ((prev && prev.reclamadas) || []).join('; '); // mantém a reclamada já salva se a nova planilha não trouxer
       const nr = _xlDecTableRow(d, fallback);
       if (!nr.saving && prev && prev.saving) nr.saving = prev.saving; // mantém o saving já salvo se a nova planilha não trouxer a aba
       merged.set(d.num_processo, nr);
     });
+    const rowsM = [...merged.values()];
     const row = {
       id: old ? old.id : ifoodId(), period_id: periodId, tab_key: a.tabKey, kpi_key: a.kpiKey,
-      label: a.label, value: '', unit: '', chart_title: (old && old.chart_title) || a.title, trend_pct: null,
-      chart_data: Object.assign({ type: 'table_decisions' }, a.extra, { rows: [...merged.values()] }),
+      label: a.rowLabel, value: '', unit: '', chart_title: (old && old.chart_title) || a.title, trend_pct: null,
+      chart_data: { type: 'table_decisions', show_reclamadas: rowsM.some(r => (r.reclamadas || []).length > 0), rows: rowsM },
       sort_order: old ? old.sort_order : tabKpis.reduce((m, k) => Math.max(m, k.sort_order || 0), 0) + 1,
     };
     const { error } = await ifoodApi('/api/ifood/kpis/bulk', { method: 'POST', body: JSON.stringify({ rows: [row] }) });
     if (error) throw new Error(error.message);
-    resumo.push(`${a.tabKey === 'ex-foodlover' ? 'Ex-Foodlover' : 'Terceirização'}: ${novos.length}`);
+    const tabLabel = (_XL_CR_TABS.find(t => t.tabKey === a.tabKey) || {}).label || a.tabKey;
+    resumo.push(`${tabLabel}: ${novos.length}`);
   }
-  return resumo.length ? resumo.join(', ') : 'nenhuma de Ex-Foodlover ou Terceirização, que são as abas com tabela de decisões';
+  return resumo.length ? resumo.join(', ') : 'nenhuma de Nuvem, Op. Logístico, Ex-Foodlover, Terceirização ou Marketplace, que são as abas com tabela de decisões';
+}
+
+// Encerrados no ano: junta os encerrados do período atual com os dos períodos anteriores do mesmo ano.
+// Períodos já salvos com esta versão guardam as linhas (gráfico "Encerrados por Causa Raiz do ano");
+// períodos mais antigos entram pelos gráficos agregados "Encerrados por Causa Raiz/Motivo" do mês.
+async function _ifoodLoadEncerradosAno(periodId, periodMonthYear, allPds, encerradosData) {
+  const pm = String(periodMonthYear || '').match(/^(\d{4})-(\d{1,2})/);
+  if (!pm) return null;
+  const ano = pm[1];
+  const mesAtual = `${ano}-${pm[2].padStart(2, '0')}`;
+  const procKey = p => String(p || '').replace(/\D/g, '') || String(p || '').trim();
+  const map = new Map();
+  const covered = new Set([mesAtual]);
+  (encerradosData || []).forEach(r => map.set(procKey(r.processo), {
+    cr: _xlCanonCR(r.causa_raiz), trt: r.trt, processo: r.processo, reclamante: r.reclamante, motivo: r.motivo, mes: mesAtual,
+  }));
+  const parse = cd => { try { return typeof cd === 'string' ? JSON.parse(cd) : cd; } catch (e) { return null; } };
+  const ymOf = p => { const m = String((p && p.month_year) || '').match(/^(\d{4})-(\d{1,2})/); return m ? `${m[1]}-${m[2].padStart(2, '0')}` : null; };
+  const earlier = (allPds || [])
+    .filter(p => p.id !== periodId)
+    .map(p => ({ p, ym: ymOf(p) }))
+    .filter(x => x.ym && x.ym.startsWith(ano + '-') && x.ym < mesAtual)
+    .sort((a, b) => a.ym.localeCompare(b.ym));
+  const fallbacks = [];
+  const aggs = [];
+  for (const { p, ym } of earlier) {
+    let kpis = [];
+    try {
+      const { data } = await ifoodApi('/api/ifood/kpis?periodId=' + encodeURIComponent(p.id) + '&tabKey=visao-geral');
+      kpis = Array.isArray(data) ? data : [];
+    } catch (e) { console.warn('encerrados do ano — período', p.id, e.message); continue; }
+    const base = kpis.find(k => k.kpi_key === 'chart_enc_ano_causa');
+    const bcd = base ? parse(base.chart_data) : null;
+    const meta = bcd && bcd.falaw_meta;
+    if (meta && Array.isArray(meta.enc_rows)) {
+      meta.enc_rows.forEach(r => { const k = procKey(r.processo); if (!map.has(k)) map.set(k, r); });
+      (meta.enc_aggs || []).forEach(a => { if (a && a.ym && !aggs.some(x => x.ym === a.ym)) aggs.push(a); });
+      (meta.enc_meses || []).forEach(m => covered.add(m));
+      covered.add(ym);
+    } else {
+      fallbacks.push({ ym, kpis });
+    }
+  }
+  fallbacks.forEach(({ ym, kpis }) => {
+    if (covered.has(ym)) return;
+    const kc = kpis.find(k => k.kpi_key === 'chart_enc_causa');
+    const km = kpis.find(k => k.kpi_key === 'chart_enc_motivo');
+    const cc = kc ? parse(kc.chart_data) : null;
+    if (!cc || !cc.data || !Array.isArray(cc.data.labels)) return;
+    const causa = {};
+    cc.data.labels.forEach((l, i) => { causa[l] = Number((cc.data.datasets[0].data || [])[i]) || 0; });
+    const mc = km ? parse(km.chart_data) : null;
+    const motivo = {};
+    if (mc && mc.data && Array.isArray(mc.data.labels)) mc.data.labels.forEach((l, i) => { motivo[l] = Number((mc.data.datasets[0].data || [])[i]) || 0; });
+    aggs.push({ ym, causa, motivo });
+    covered.add(ym);
+  });
+  return { ano, rows: [...map.values()], aggs, meses: [...covered].sort() };
 }
 
 async function ifoodSaveExcel() {
@@ -15764,9 +15920,10 @@ async function ifoodSaveExcel() {
     // Buscar dados do período anterior para comparativo de metas
     let prevPeriodData = null;
     let periodMonthYear = '';
+    let allPdsList = [];
     try {
       const { data: allPds } = await ifoodApi('/api/ifood/periods');
-      if (Array.isArray(allPds)) periodMonthYear = ((allPds.find(p => p.id === periodId)) || {}).month_year || '';
+      if (Array.isArray(allPds)) { allPdsList = allPds; periodMonthYear = ((allPds.find(p => p.id === periodId)) || {}).month_year || ''; }
       if (Array.isArray(allPds) && allPds.length > 1) {
         const sorted = allPds.filter(p => p.id !== periodId).sort((a,b) => (b.month_year||'').localeCompare(a.month_year||''));
         const prev = sorted[0];
@@ -15855,7 +16012,12 @@ async function ifoodSaveExcel() {
       } catch (e) { console.warn('padrão decisório existente:', e.message); }
     }
 
-    const kpiRows = _xlBuildKpiRows(periodId, records, decisoes, novos, susp1389, susp1291, susp300, decisoesTabela, julgadoresData, encerradosData, valoresElevadosData, prevPeriodData, acordosData, susp59, padraoData, periodMonthYear);
+    setStatus('Somando encerrados do ano…');
+    let encAno = null;
+    try { encAno = await _ifoodLoadEncerradosAno(periodId, periodMonthYear, allPdsList, encerradosData); }
+    catch (e) { console.warn('encerrados do ano:', e.message); }
+
+    const kpiRows = _xlBuildKpiRows(periodId, records, decisoes, novos, susp1389, susp1291, susp300, decisoesTabela, julgadoresData, encerradosData, valoresElevadosData, prevPeriodData, acordosData, susp59, padraoData, periodMonthYear, encAno);
 
     // Upload do arquivo Excel bruto para Cockroach (quando API configurada)
     let ifoodExcelFileUrl = null;
@@ -15903,6 +16065,15 @@ async function ifoodSaveExcel() {
       'visao-geral||chart_dist_2026',
       'visao-geral||chart_dist_ano',
       'ex-foodlover||table_dec_exfl',
+      'nuvem||table_dec_nuvem',
+      'op-logistico||table_dec_ol',
+      'terceirizacao||table_dec_terc',
+      'marketplace||table_dec_mkt',
+      'visao-geral||enc_ano_total',
+      'visao-geral||chart_enc_ano_causa',
+      'visao-geral||chart_enc_ano_motivo',
+      'visao-geral||chart_enc_ano_causa_motivo',
+      ...['nuvem','op-logistico','ex-foodlover','terceirizacao','marketplace'].flatMap(t => [t + '||enc_ano', t + '||chart_enc_ano_motivo']),
     ]);
     const manualKpis = (existingKpis || []).filter(k => {
       const key = k.tab_key + '||' + k.kpi_key;

@@ -1058,11 +1058,11 @@ async function renderCharts(tabKey, kpis) {
   const hasChoropleth = false; // geo simulation — no external fetch needed
   const brazilGeo = null;
 
-  const wideKeys    = new Set(['table_cr_consolidado', 'table_dec_exfl', 'chart_metas', 'chart_metas_ciclo']);
+  const wideKeys    = new Set(['table_cr_consolidado', 'table_dec_exfl', 'table_dec_nuvem', 'table_dec_ol', 'table_dec_terc', 'table_dec_mkt', 'chart_metas', 'chart_metas_ciclo', 'chart_enc_ano_causa_motivo']);
   const tableKeys    = new Set(['table_cr_consolidado']);
-  const tableDecKeys = new Set(['table_dec_exfl']);
+  const tableDecKeys = new Set(['table_dec_exfl', 'table_dec_nuvem', 'table_dec_ol', 'table_dec_terc', 'table_dec_mkt']);
   const featureKeys  = new Set(['chart_cr_dist','chart_novos_cr']);
-  const tallKeys     = new Set(['chart_trt_overview','chart_dec_vt','chart_dec_julgador','chart_coreus','chart_julg_fav','chart_julg_desf','chart_radar_cr','chart_julgadores']);
+  const tallKeys     = new Set(['chart_enc_ano_causa_motivo','chart_trt_overview','chart_dec_vt','chart_dec_julgador','chart_coreus','chart_julg_fav','chart_julg_desf','chart_radar_cr','chart_julgadores']);
   const treemapKeys  = new Set([]);
   const mapKeys      = new Set(['chart_uf']);
 
@@ -1286,6 +1286,16 @@ async function renderCharts(tabKey, kpis) {
           return `<span style="display:inline-block;${s};border-radius:3px;padding:2px 7px;font-size:10px;font-weight:700">${escHtml(txt)}</span>`;
         };
         const uid = canvasId + '_dec';
+        // Coluna da reclamada: aparece sempre que algum processo da tabela tiver reclamada informada
+        const showRec = !!cfg.show_reclamadas || rows.some(r => (r.reclamadas || []).length);
+        const recCount = {};
+        rows.forEach(r => (r.reclamadas || []).forEach(e => { recCount[e] = (recCount[e] || 0) + 1; }));
+        const recList = Object.entries(recCount).sort((a, b) => b[1] - a[1]);
+        const recStrip = (showRec && recList.length) ? `
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;background:#F4F6FA;border-left:3px solid #0D2B5E;border-radius:4px">
+            <span style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#0D2B5E">Reclamadas neste período</span>
+            ${recList.map(([e, n]) => `<span style="background:#0D2B5E;color:#fff;border-radius:4px;padding:3px 10px;font-size:12px;font-weight:700">${escHtml(e)} <span style="opacity:.75;font-weight:500">· ${n}</span></span>`).join('')}
+          </div>` : '';
         const hasSav = rows.some(r => r.saving && r.saving.length);
         const sumSav = rows.reduce((t, r) => { const x = savingTotais(r.saving); return { ganho: t.ganho + x.ganho, perdido: t.perdido + x.perdido, n: t.n + ((r.saving && r.saving.length) ? 1 : 0) }; }, { ganho: 0, perdido: 0, n: 0 });
         const savStrip = hasSav ? `
@@ -1294,7 +1304,7 @@ async function renderCharts(tabKey, kpis) {
             <div style="flex:1;min-width:200px;background:#F5E6EA;border-radius:6px;padding:10px 14px"><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#7B1A2E">Total perdido (pedidos deferidos)</div><div style="font-size:18px;font-weight:700;color:#7B1A2E">${fmtBRLs(sumSav.perdido)}</div></div>
             <div style="flex:1;min-width:200px;background:#F3E5F5;border-radius:6px;padding:10px 14px"><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#4A0080">Processos com saving apurado</div><div style="font-size:18px;font-weight:700;color:#4A0080">${sumSav.n}</div></div>
           </div>` : '';
-        wrap.innerHTML = savStrip + `
+        wrap.innerHTML = recStrip + savStrip + `
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:6px">
             <span style="font-size:12px;color:#555">${rows.length} decis${rows.length===1?'ão':'ões'} registradas</span>
             <div style="display:flex;gap:6px">
@@ -1324,7 +1334,7 @@ async function renderCharts(tabKey, kpis) {
               <th>Juiz/Relator</th>
               <th>Vara/Turma</th>
               ${hasSav ? '<th>Ganhou</th><th>Perdeu</th>' : ''}
-              ${cfg.show_reclamadas ? '<th>Reclamadas (polo passivo)</th>' : ''}
+              ${showRec ? '<th>Reclamada(s)</th>' : ''}
             </tr></thead>
             <tbody>
               ${rows.map((r, ri) => {
@@ -1345,9 +1355,9 @@ async function renderCharts(tabKey, kpis) {
                   <td>${escHtml(r.juiz_relator || '—')}</td>
                   <td style="font-size:10px;color:#666">${escHtml(r.varaturma || '—')}</td>
                   ${hasSav ? (hasSavR ? `<td style="white-space:nowrap;font-weight:700;color:#1B7A4E">${fmtBRLs(sTot.ganho)}</td><td style="white-space:nowrap;font-weight:700;color:#7B1A2E">${fmtBRLs(sTot.perdido)}</td>` : '<td style="color:#999">—</td><td style="color:#999">—</td>') : ''}
-                  ${cfg.show_reclamadas ? `<td style="font-size:10px;line-height:1.7;min-width:180px">${(r.reclamadas || []).length ? r.reclamadas.map(e => `<span style="display:inline-block;background:#EEF2F8;color:#0D2B5E;border-radius:3px;padding:1px 6px;margin:1px 3px 1px 0">${escHtml(e)}</span>`).join('') : '<span style="color:#999">Não informado</span>'}</td>` : ''}
+                  ${showRec ? `<td style="font-size:12px;line-height:1.8;min-width:200px">${(r.reclamadas || []).length ? r.reclamadas.map(e => `<span style="display:inline-block;background:#0D2B5E;color:#fff;font-weight:700;border-radius:4px;padding:2px 9px;margin:1px 4px 1px 0">${escHtml(e)}</span>`).join('') : '<span style="color:#999;font-size:11px">Não informada</span>'}</td>` : ''}
                 </tr>
-                ${hasFunds ? `<tr class="dec-expand-row-d" id="${expandId}"><td colspan="${7 + (hasSav ? 2 : 0) + (cfg.show_reclamadas ? 1 : 0)}">
+                ${hasFunds ? `<tr class="dec-expand-row-d" id="${expandId}"><td colspan="${7 + (hasSav ? 2 : 0) + (showRec ? 1 : 0)}">
                   ${hasSavR ? `<div style="margin-bottom:10px"><strong style="color:#4A0080">💰 Saving financeiro por objeto:</strong>
                     <table style="margin-top:6px;border-collapse:collapse;font-size:11px;min-width:520px">
                       <thead><tr style="background:#F3E5F5;color:#4A0080;text-align:left"><th style="padding:4px 10px">Objeto</th><th style="padding:4px 10px;text-align:right">Pedidos ganhos</th><th style="padding:4px 10px;text-align:right">Ganhou</th><th style="padding:4px 10px;text-align:right">Pedidos perdidos</th><th style="padding:4px 10px;text-align:right">Perdeu</th></tr></thead>
