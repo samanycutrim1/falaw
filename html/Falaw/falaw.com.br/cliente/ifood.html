@@ -1058,11 +1058,11 @@ async function renderCharts(tabKey, kpis) {
   const hasChoropleth = false; // geo simulation — no external fetch needed
   const brazilGeo = null;
 
-  const wideKeys    = new Set(['table_cr_consolidado', 'table_dec_exfl', 'table_dec_nuvem', 'table_dec_ol', 'table_dec_terc', 'table_dec_mkt', 'chart_metas', 'chart_metas_ciclo', 'chart_enc_ano_causa_motivo']);
+  const wideKeys    = new Set(['table_cr_consolidado', 'table_dec_exfl', 'table_dec_nuvem', 'table_dec_ol', 'table_dec_terc', 'table_dec_mkt', 'chart_metas', 'chart_metas_ciclo', 'chart_enc_ano_causa_motivo', 'chart_enc_mes_causa_motivo']);
   const tableKeys    = new Set(['table_cr_consolidado']);
   const tableDecKeys = new Set(['table_dec_exfl', 'table_dec_nuvem', 'table_dec_ol', 'table_dec_terc', 'table_dec_mkt']);
   const featureKeys  = new Set(['chart_cr_dist','chart_novos_cr']);
-  const tallKeys     = new Set(['chart_enc_ano_causa_motivo','chart_trt_overview','chart_dec_vt','chart_dec_julgador','chart_coreus','chart_julg_fav','chart_julg_desf','chart_radar_cr','chart_julgadores']);
+  const tallKeys     = new Set(['chart_trt_overview','chart_dec_vt','chart_dec_julgador','chart_coreus','chart_julg_fav','chart_julg_desf','chart_radar_cr','chart_julgadores']);
   const treemapKeys  = new Set([]);
   const mapKeys      = new Set(['chart_uf']);
 
@@ -1087,7 +1087,8 @@ async function renderCharts(tabKey, kpis) {
     const isHoriz  = cfg.options && cfg.options.indexAxis === 'y';
     const isWide   = wideKeys.has(k.kpi_key);
     const isTall   = tallKeys.has(k.kpi_key);
-    const h = (isTable || isTableDec || isTableVE || isTableSusp || isTableFund || isMetasCiclo || isPadrao || isTableAcordos) ? 'auto' : isChoropleth ? '420px' : isTreemap ? '360px' : isBubble ? '400px' : isRadar ? '340px' : isLine ? '300px' : isPolar ? '310px' : isDonut ? '290px' : k.kpi_key === 'chart_julgadores' ? '480px' : isTall ? '430px' : isHoriz ? '340px' : isWide ? '320px' : '290px';
+    const isEncStk = k.kpi_key === 'chart_enc_ano_causa_motivo' || k.kpi_key === 'chart_enc_mes_causa_motivo';
+    const h = (isTable || isTableDec || isTableVE || isTableSusp || isTableFund || isMetasCiclo || isPadrao || isTableAcordos) ? 'auto' : isChoropleth ? '420px' : isTreemap ? '360px' : isBubble ? '400px' : isRadar ? '340px' : isLine ? '300px' : isPolar ? '310px' : isDonut ? '290px' : isEncStk ? '250px' : k.kpi_key === 'chart_julgadores' ? '480px' : isTall ? '430px' : isHoriz ? '340px' : isWide ? '320px' : '290px';
     const classes = ['chart-card'];
     if (isWide || isTable || isTableDec || isTableVE || isTableSusp || isTableFund || isMetasCiclo || isPadrao || isTableAcordos) classes.push('wide');
     if (featureKeys.has(k.kpi_key)) classes.push('featured');
@@ -1714,7 +1715,11 @@ function applyFalawTheme(cfg) {
   if (!cfg || !cfg.data) return;
 
   // Treemap, bubble e radar têm suas próprias configurações — não sobrescrever cores
-  const skipColorOverride = ['treemap', 'bubble', 'radar'].includes(cfg.type);
+  // Barras horizontais empilhadas por causa raiz (encerrados) mantêm as cores próprias de cada série
+  const keepOwnColors = !!(cfg.falaw_meta && cfg.falaw_meta.keep_colors)
+    || (cfg.type === 'bar' && cfg.options && cfg.options.indexAxis === 'y' && cfg.data.datasets && cfg.data.datasets.length > 1
+        && cfg.data.datasets.every(d => d.stack) && cfg.options.scales && cfg.options.scales.x && cfg.options.scales.x.stacked);
+  const skipColorOverride = keepOwnColors || ['treemap', 'bubble', 'radar'].includes(cfg.type);
 
   // Recolorir treemaps do DB antigo para azul marinho
   if (cfg.type === 'treemap' && cfg.data.datasets) {

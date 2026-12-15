@@ -14934,15 +14934,20 @@ function _xlBuildKpiRows(periodId, records, decisoes, novos, suspensos1389, susp
   push('visao-geral','decisoes_fav','Decisões Favoráveis',_xlFmtBr(decF),`(${_xlFmtPct(decF,decTot)})`);
   push('visao-geral','decisoes_desf','Decisões Desfavoráveis',_xlFmtBr(decD),`(${_xlFmtPct(decD,decTot)})`);
 
-  // ── ENCERRADOS — gráficos da aba ENCERRADOS ───────────────────────────────
+  // ── ENCERRADOS — gráficos da aba ENCERRADOS (mês do período) ───────────────
+  const _MESES_NOME = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+  const _pmM = String(periodMonthYear || '').match(/^(\d{4})-(\d{1,2})/);
+  const mesNome = _pmM ? _MESES_NOME[parseInt(_pmM[2], 10) - 1] : 'o mês';
+  const mesTit = _pmM ? `${mesNome}/${_pmM[1]}` : 'no mês';
   if (encerradosData.length) {
+    push('visao-geral','enc_mes_total',`Encerrados em ${mesNome}`,_xlFmtBr(encerradosData.length),'processos no mês');
     // Gráfico 1: por motivo (barra horizontal)
     const motivoC = _xlCounter(encerradosData.map(r => r.motivo || 'Não informado'));
     const motivoTop = _xlTopN(motivoC, 15);
     if (motivoTop.length) {
       push('visao-geral','chart_enc_motivo','Encerrados por Motivo','','',
         _xlChartBar(motivoTop.map(([l])=>l), motivoTop.map(([,v])=>v), 'Processos', '#0D2B5E', true),
-        'Encerrados por Motivo de Encerramento');
+        `Encerrados em ${mesTit} por Motivo de Encerramento`);
     }
     // Gráfico 2: por causa raiz (donut)
     const encCrC = _xlCounter(encerradosData.map(r => {
@@ -14953,8 +14958,11 @@ function _xlBuildKpiRows(periodId, records, decisoes, novos, suspensos1389, susp
     if (encCrTop.length) {
       push('visao-geral','chart_enc_causa','Encerrados por Causa Raiz',_xlFmtBr(encerradosData.length),'encerrados',
         _xlChartDoughnut(encCrTop.map(([l])=>l), encCrTop.map(([,v])=>v)),
-        'Encerrados por Causa Raiz');
+        `Encerrados em ${mesTit} por Causa Raiz`);
     }
+    const stkMes = _xlEncStackedHBar(encerradosData.map(r => ({ crLabel: (_XL_CR_TABS.find(t => t.cr === _xlCanonCR(r.causa_raiz)) || {}).label || r.causa_raiz || 'Outros', motivo: r.motivo })));
+    if (stkMes) push('visao-geral','chart_enc_mes_causa_motivo',`Encerrados em ${mesNome} — Motivo por Causa Raiz`,'','',
+      stkMes, `Encerrados em ${mesTit} — Motivo de Encerramento por Causa Raiz`);
     // Acordos: motivos que contêm "ACORDO"
     const acordos = encerradosData.filter(r => r.motivo && r.motivo.toUpperCase().includes('ACORDO'));
     push('visao-geral','enc_acordos_total','Acordos no Período',_xlFmtBr(acordos.length),'acordos');
@@ -15034,20 +15042,9 @@ function _xlBuildKpiRows(periodId, records, decisoes, novos, suspensos1389, susp
       }
 
       // Motivo × causa raiz (empilhado) — só com as linhas detalhadas
-      const crLabelsRows = [...new Set((encAno.rows || []).map(r => _encAnoLabel(r.cr)))];
-      const motRows = Object.keys(crMot).sort((a, b) => Object.values(crMot[b]).reduce((s, n) => s + n, 0) - Object.values(crMot[a]).reduce((s, n) => s + n, 0)).slice(0, 8);
-      if (crLabelsRows.length >= 2 && motRows.length) {
-        const pal = ['#7B1A2E','#0D2B5E','#0F9E76','#B7791F','#1A4080','#5B7FA6'];
-        push('visao-geral','chart_enc_ano_causa_motivo',`Encerrados em ${ano} — Motivo por Causa Raiz`,'','',{
-          type:'bar',
-          data:{ labels: motRows.map(k => motLabel[k]), datasets: crLabelsRows.map((cl, i) => ({
-            label: cl, data: motRows.map(k => (crMot[k] || {})[cl] || 0), backgroundColor: pal[i % pal.length], borderRadius: 2, stack: 'stk' })) },
-          options:{ indexAxis:'y', responsive:true, maintainAspectRatio:false,
-            plugins:{ legend:{ position:'bottom', labels:{ font:{ family:'IBM Plex Mono', size:10 }, boxWidth:14 } }, tooltip:{ mode:'index', intersect:false } },
-            scales:{ x:{ stacked:true, beginAtZero:true, ticks:{ precision:0, font:{ family:'IBM Plex Mono', size:10 } } }, y:{ stacked:true, grid:{ display:false }, ticks:{ font:{ family:'IBM Plex Mono', size:10 } } } } },
-          falaw_meta:{ axisLabelMax: 44 }
-        }, `Encerrados em ${ano} — Motivo de Encerramento por Causa Raiz`);
-      }
+      const stk = _xlEncStackedHBar((encAno.rows || []).map(r => ({ crLabel: _encAnoLabel(r.cr), motivo: r.motivo })));
+      if (stk) push('visao-geral','chart_enc_ano_causa_motivo',`Encerrados em ${ano} — Motivo por Causa Raiz`,'','',
+        stk, `Encerrados em ${ano} — Motivo de Encerramento por Causa Raiz`);
     }
   }
 
@@ -15438,6 +15435,17 @@ function _xlBuildKpiRows(periodId, records, decisoes, novos, suspensos1389, susp
     push(tabKey,'ativos','Processos Ativos',_xlFmtBr(ta),'ativos');
     push(tabKey,'encerrados','Processos Encerrados',_xlFmtBr(te),'encerrados');
     {
+      const em = encerradosData.filter(r => _xlCanonCR(r.causa_raiz) === cr);
+      if (em.length) {
+        push(tabKey,'enc_mes',`Encerrados em ${mesNome}`,_xlFmtBr(em.length),'processos no mês');
+        const emTop = _xlTopN(_xlCounter(em.map(r => r.motivo || 'Não informado')), 10);
+        const emCfg = _xlChartBar(emTop.map(([l])=>l), emTop.map(([,v])=>v), 'Processos', '#7B1A2E', true);
+        emCfg.falaw_meta = { axisLabelMax: 44 };
+        push(tabKey,'chart_enc_mes_motivo',`Encerrados em ${mesNome} por Motivo`,'','', emCfg,
+          `Encerrados em ${mesTit} por Motivo de Encerramento — ${label}`);
+      }
+    }
+    {
       const ea = _encAnoPorCRTab[tabKey];
       if (ea && ea.total > 0) {
         push(tabKey,'enc_ano',`Encerrados em ${encAno.ano}`,_xlFmtBr(ea.total),'processos no ano');
@@ -15669,6 +15677,33 @@ function _ifoodReadDecisoesFiles(decFiles) {
     out = out.concat(decs);
   }
   return out;
+}
+
+// Barras horizontais empilhadas: motivo de encerramento (eixo Y) por causa raiz (séries).
+// items: [{ crLabel, motivo }]. Devolve null se houver menos de 2 causas raiz ou nenhum motivo.
+function _xlEncStackedHBar(items) {
+  const keyOf = m => _xlNormTxt(m) || 'NAO INFORMADO';
+  const crLabels = [...new Set(items.map(i => i.crLabel))];
+  if (crLabels.length < 2) return null;
+  const lab = {}, cnt = {}, tot = {};
+  items.forEach(i => {
+    const k = keyOf(i.motivo);
+    if (!lab[k]) lab[k] = String(i.motivo || '').trim() || 'Não informado';
+    cnt[k] = cnt[k] || {}; cnt[k][i.crLabel] = (cnt[k][i.crLabel] || 0) + 1;
+    tot[k] = (tot[k] || 0) + 1;
+  });
+  const keys = Object.keys(tot).sort((a, b) => tot[b] - tot[a]).slice(0, 8);
+  if (!keys.length) return null;
+  const pal = ['#7B1A2E','#0D2B5E','#0F9E76','#B7791F','#1A4080','#5B7FA6'];
+  return {
+    type: 'bar',
+    data: { labels: keys.map(k => lab[k]), datasets: crLabels.map((cl, i) => ({
+      label: cl, data: keys.map(k => (cnt[k] || {})[cl] || 0), backgroundColor: pal[i % pal.length], borderRadius: 2, stack: 'stk', maxBarThickness: 26 })) },
+    options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom', labels: { font: { family: 'IBM Plex Mono', size: 10 }, boxWidth: 12 } }, tooltip: { mode: 'index', intersect: false } },
+      scales: { x: { stacked: true, beginAtZero: true, ticks: { precision: 0, font: { family: 'IBM Plex Mono', size: 10 } } }, y: { stacked: true, grid: { display: false }, ticks: { font: { family: 'IBM Plex Mono', size: 10 } } } } },
+    falaw_meta: { axisLabelMax: 44, keep_colors: true }
+  };
 }
 
 // Tabelas de decisões por causa raiz (uma por aba do dashboard do cliente)
@@ -16070,10 +16105,12 @@ async function ifoodSaveExcel() {
       'terceirizacao||table_dec_terc',
       'marketplace||table_dec_mkt',
       'visao-geral||enc_ano_total',
+      'visao-geral||enc_mes_total',
+      'visao-geral||chart_enc_mes_causa_motivo',
       'visao-geral||chart_enc_ano_causa',
       'visao-geral||chart_enc_ano_motivo',
       'visao-geral||chart_enc_ano_causa_motivo',
-      ...['nuvem','op-logistico','ex-foodlover','terceirizacao','marketplace'].flatMap(t => [t + '||enc_ano', t + '||chart_enc_ano_motivo']),
+      ...['nuvem','op-logistico','ex-foodlover','terceirizacao','marketplace'].flatMap(t => [t + '||enc_ano', t + '||chart_enc_ano_motivo', t + '||enc_mes', t + '||chart_enc_mes_motivo']),
     ]);
     const manualKpis = (existingKpis || []).filter(k => {
       const key = k.tab_key + '||' + k.kpi_key;
