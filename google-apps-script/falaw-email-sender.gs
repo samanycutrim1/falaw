@@ -10,7 +10,7 @@
  */
 
 // Token opcional para evitar uso indevido (coloque qualquer string secreta)
-var SECRET_TOKEN = 'TROQUE_ESTE_TOKEN';
+var SECRET_TOKEN = '';
 
 function doPost(e) {
   try {

@@ -7,7 +7,7 @@ SELECT cron.schedule(
   $$
     SELECT net.http_post(
       url     := 'https://yleofidqkimeanpuothv.supabase.co/functions/v1/pauta-email-notify',
-      headers := '{"Authorization":"Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlsZW9maWRxa2ltZWFucHVvdGh2Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc3NDQ3Njc1MiwiZXhwIjoyMDkwMDUyNzUyfQ.j5ORA0kTEogVuzsDHh3YvneWrZMVKqyFRCkUjo7EF1k","Content-Type":"application/json"}'::jsonb,
+      headers := '{"Authorization":"Bearer <SERVICE_ROLE_KEY>","Content-Type":"application/json"}'::jsonb,
       body    := '{}'::jsonb
     );
   $$

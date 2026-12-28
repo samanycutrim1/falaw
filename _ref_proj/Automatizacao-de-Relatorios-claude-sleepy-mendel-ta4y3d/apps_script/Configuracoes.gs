@@ -5,7 +5,7 @@
 const CFG = {
   // Projuris / Keycloak
   CLIENT_ID:     "api_cliente_codigo_122785",
-  CLIENT_SECRET: "kQFgDRJwUTRoQ8woZTckkMOrOvu2BaQE",
+  CLIENT_SECRET: "",
   TOKEN_URL:     "https://login.projurisadv.com.br/realms/projurisadv-realm/protocol/openid-connect/token",
   API_BASE: "https://service.projurisadv.com.br/adv-service",
 
