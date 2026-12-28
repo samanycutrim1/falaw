@@ -1862,6 +1862,7 @@
         </label>
         <button type="button" class="btn btn-ghost" onclick="abrirModalExcelAdmin()" title="Baixar pauta como planilha Excel">⬇ Baixar Excel</button>
         <button type="button" class="btn btn-ghost" onclick="openEnviarPautaModal()" title="Enviar e-mail de pauta para clientes selecionados">📧 Enviar Pauta</button>
+        <button type="button" class="btn btn-ghost" onclick="openAgendamentosModal()" title="Envios de pautas e relatórios programados">🕒 Agendamentos</button>
         <button type="button" class="btn btn-ghost" id="btn-sync-projuris-edge" onclick="audSyncProjurisEdge()" title="Chama a edge function projuris-sync agora, sem esperar o cron">🔄 Sincronizar Projuris</button>
         <button type="button" class="btn btn-ghost" id="btn-notify-projuris-edge" onclick="audNotifyProjurisEdge()" title="Chama a edge function pauta-email-notify agora, sem esperar o cron">📨 Notificar agendadas/canceladas</button>
         <button type="button" class="btn btn-ghost" onclick="openAudienciaModal()">+ Manual</button>
@@ -2002,8 +2003,15 @@
               <button type="button" class="btn btn-ghost btn-sm" onclick="pautaDestSelectAll(true)">Selecionar todos</button>
               <button type="button" class="btn btn-ghost btn-sm" onclick="pautaDestSelectAll(false)">Desmarcar todos</button>
             </div>
+
+            <div class="form-field" style="margin:14px 0 0">
+              <label for="pauta-agendar-em">🕒 Agendar envio para (opcional)</label>
+              <input id="pauta-agendar-em" type="datetime-local" oninput="document.getElementById('btn-enviar-pauta-send').textContent = this.value ? 'Agendar' : 'Enviar'" />
+              <small style="color:var(--c-muted)">Em branco, envia agora.</small>
+            </div>
           </div>
           <div class="modal-footer" style="display:flex;gap:10px;justify-content:flex-end;padding:16px 24px;border-top:1px solid var(--c-divider)">
+            <button type="button" class="btn btn-ghost" onclick="openAgendamentosModal()">Ver agendamentos</button>
             <button type="button" class="btn btn-ghost" onclick="closeEnviarPautaModal()">Cancelar</button>
             <button type="button" class="btn btn-primary" id="btn-enviar-pauta-send" onclick="sendEnviarPauta()">Enviar</button>
           </div>
@@ -8811,6 +8819,7 @@ function openReportModal(clientId) {
   document.getElementById('rep-period').value = '';
   document.getElementById('rep-desc').value = '';
   document.getElementById('rep-file').value = '';
+  document.getElementById('rep-agendar-em').value = '';
   document.getElementById('rep-stats-preview').style.display = 'none';
   document.getElementById('rep-stats-status').style.display  = 'none';
   document.getElementById('rep-stats-grid').innerHTML = '';
@@ -9618,6 +9627,126 @@ async function notifyClientDashboard(client, periodLabel) {
   await sendViaGAS(subject, html, [client.notifyAddr || client.email]);
 }
 
+/* ── Envios agendados (pautas e relatórios) ──
+   O e-mail é montado aqui e gravado em envios_agendados; quem envia na data é a
+   edge function envios-agendados, chamada pelo pg_cron. */
+function _agendaLerData(inputId) {
+  const v = document.getElementById(inputId).value;
+  if (!v) return null;
+  const d = new Date(v);
+  if (isNaN(d.getTime()) || d.getTime() <= Date.now()) throw new Error('Escolha uma data e hora futuras para o agendamento.');
+  return d;
+}
+
+function _agendaDia(d) {
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+
+function _agendaDoCorrespondente(rows, nomeCorr) {
+  const nome = nomeCorr.toLowerCase();
+  return rows.filter(r => (r.advogado||'').toLowerCase().includes(nome) || (r.dados_preposto||'').toLowerCase().includes(nome));
+}
+
+// Retrato da pauta usada no e-mail. A edge function recalcula antes de enviar e segura o
+// envio se mudou. Mesma fórmula em supabase/functions/envios-agendados/index.ts.
+function _agendaAssinatura(rows) {
+  return rows.map(r => [r.id, r.data_audiencia, r.horario, r.tipo_audiencia, r.modalidade, r.processo, r.reclamante, r.advogado, r.dados_preposto]
+    .map(v => v ?? '').join('|')).sort().join('\n');
+}
+
+function _agendaConferencia(rows, de, ate, correspondente) {
+  const usadas = correspondente === null ? rows : _agendaDoCorrespondente(rows, correspondente);
+  return { de: de || null, ate: ate || null, correspondente, assinatura: _agendaAssinatura(usadas) };
+}
+
+function _agendaItem(tipo, quando, subject, html, to, extra) {
+  const destinatarios = to.flatMap(a => String(a || '').split(/[,;\s]+/)).filter(Boolean).join(',');
+  if (!destinatarios) throw new Error('Nenhum destinatário informado.');
+  return { tipo, enviar_em: quando.toISOString(), destinatarios, assunto: subject, html, ...extra };
+}
+
+function _agendaSb() {
+  const sb = getSB();
+  if (!sb) throw new Error('Supabase não configurado em Configurações.');
+  return sb;
+}
+
+async function _agendaGravar(fila) {
+  // insert em lote precisa das mesmas chaves em todos os itens
+  const linhas = fila.map(i => ({ relatorio_id: null, audiencia_ids: [], conferencia: null, ...i }));
+  const { error } = await _agendaSb().from('envios_agendados').insert(linhas);
+  if (error) throw new Error(error.message);
+}
+
+async function _agendaCancelarDoRelatorio(reportId) {
+  try {
+    const { error } = await _agendaSb().from('envios_agendados')
+      .update({ status: 'cancelado' }).eq('relatorio_id', String(reportId)).eq('status', 'pendente');
+    if (error) console.warn('cancelar agendamento:', error.message);
+  } catch(e) { console.warn('cancelar agendamento:', e.message); }
+}
+
+async function openAgendamentosModal() {
+  document.getElementById('agendamentosModal').style.display = 'flex';
+  document.getElementById('agendamentosModal').classList.add('open');
+  const el = document.getElementById('agendamentos-lista');
+  const aviso = (t, cor) => `<div style="padding:12px;font-size:12px;color:${cor || 'var(--c-muted)'}">${escHtml(t)}</div>`;
+  el.innerHTML = aviso('Carregando…');
+  try {
+    const campos = 'id,tipo,enviar_em,destinatarios,assunto,status,erro';
+    const sb = _agendaSb();
+    const [abertos, encerrados] = await Promise.all([
+      sb.from('envios_agendados').select(campos).in('status', ['pendente','enviando','revisar','erro']).order('enviar_em'),
+      sb.from('envios_agendados').select(campos).in('status', ['enviado','cancelado']).order('enviar_em', { ascending: false }).limit(20)
+    ]);
+    const falha = abertos.error || encerrados.error;
+    if (falha) throw new Error(falha.message);
+    const itens = [...abertos.data, ...encerrados.data];
+    if (!itens.length) { el.innerHTML = aviso('Nenhum envio agendado.'); return; }
+    const rotulos = { pendente:'Agendado', enviando:'Enviando', enviado:'Enviado', cancelado:'Cancelado', erro:'Falhou', revisar:'Não enviado: revisar' };
+    const local = iso => { const d = new Date(iso); return `${_agendaDia(d)}T${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; };
+    el.innerHTML = itens.map(i => `
+      <div style="padding:10px 4px;border-bottom:1px solid var(--c-divider);font-size:13px">
+        <div style="font-weight:600">${i.tipo === 'pauta' ? '📅' : '📄'} ${escHtml(i.assunto)}</div>
+        <div style="font-size:11px;color:var(--c-muted);word-break:break-all">${escHtml(i.destinatarios)}</div>
+        <div style="font-size:11px;margin-top:4px">${escHtml(rotulos[i.status] || i.status)} · ${escHtml(new Date(i.enviar_em).toLocaleString('pt-BR'))}${i.erro ? ` · <span style="color:#b91c1c">${escHtml(i.erro)}</span>` : ''}</div>
+        ${i.status === 'pendente' ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+          <input type="datetime-local" id="agenda-data-${Number(i.id)}" value="${local(i.enviar_em)}" style="width:auto" />
+          <button type="button" class="btn btn-ghost btn-sm" onclick="agendamentoReagendar(${Number(i.id)})">Alterar data</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="agendamentoCancelar(${Number(i.id)})">Cancelar envio</button>
+        </div>` : ''}
+      </div>`).join('');
+  } catch(e) { el.innerHTML = aviso('Erro ao carregar os agendamentos: ' + e.message, '#b91c1c'); }
+}
+
+function closeAgendamentosModal() {
+  const m = document.getElementById('agendamentosModal');
+  m.style.display = 'none';
+  m.classList.remove('open');
+}
+
+// Só altera o que ainda está pendente: se o envio já começou, nada muda.
+async function _agendaAlterar(id, mudanca, ok) {
+  try {
+    const { data, error } = await _agendaSb().from('envios_agendados').update(mudanca).eq('id', id).eq('status', 'pendente').select('id');
+    if (error) throw new Error(error.message);
+    showToast(data.length ? ok : 'Esse envio não está mais pendente.');
+  } catch(e) { showToast('Erro: ' + e.message); }
+  openAgendamentosModal();
+}
+
+function agendamentoCancelar(id) {
+  if (!confirm('Cancelar este envio agendado?')) return;
+  _agendaAlterar(id, { status: 'cancelado' }, '✓ Envio cancelado.');
+}
+
+function agendamentoReagendar(id) {
+  let quando;
+  try { quando = _agendaLerData('agenda-data-' + id); } catch(e) { showToast(e.message); return; }
+  if (!quando) { showToast('Informe a nova data.'); return; }
+  _agendaAlterar(id, { enviar_em: quando.toISOString() }, '✓ Data do envio alterada.');
+}
+
 /* ── Modal Enviar Pauta ── */
 let _pautaDestClients = [];
 let _pautaDestCorrespondentes = [];
@@ -9625,6 +9754,8 @@ let _pautaDestCorrespondentes = [];
 async function openEnviarPautaModal() {
   document.getElementById('enviarPautaModal').style.display = 'flex';
   document.getElementById('pauta-dest-escritorio').checked = false;
+  document.getElementById('pauta-agendar-em').value = '';
+  document.getElementById('btn-enviar-pauta-send').textContent = 'Enviar';
   const listEl = document.getElementById('pauta-dest-clientes');
   const corrEl = document.getElementById('pauta-dest-corrs');
   listEl.innerHTML = '<div style="padding:12px;font-size:12px;color:var(--c-muted)">Carregando clientes…</div>';
@@ -9721,15 +9852,20 @@ async function sendEnviarPauta() {
   const incluiEscritorio = document.getElementById('pauta-dest-escritorio').checked;
   if (!targets.length && !corrTargets.length && !incluiEscritorio) { showToast('Selecione ao menos um destinatário.'); return; }
 
+  let agendarPara = null;
+  try { agendarPara = _agendaLerData('pauta-agendar-em'); } catch(e) { showToast(e.message); return; }
+
   const btn = document.getElementById('btn-enviar-pauta-send');
-  btn.disabled = true; btn.textContent = 'Enviando…';
+  btn.disabled = true; btn.textContent = agendarPara ? 'Agendando…' : 'Enviando…';
 
   // Período selecionado
-  const periodoDE  = (document.getElementById('pauta-periodo-de')?.value  || '').trim();
+  // No envio agendado sem data inicial, o período começa no dia do envio (não no de hoje)
+  const periodoDE  = (document.getElementById('pauta-periodo-de')?.value  || '').trim() || (agendarPara ? _agendaDia(agendarPara) : '');
   const periodoATE = (document.getElementById('pauta-periodo-ate')?.value || '').trim();
 
   // Busca pauta do período (para clientes E correspondentes)
   let pautaRows = [];
+  let erroPauta = null;
   try {
     const { sbUrl, sbKey } = getSbCreds();
     if (sbUrl && sbKey) {
@@ -9739,10 +9875,11 @@ async function sendEnviarPauta() {
       if (periodoDE)  q = q.gte('data_audiencia', periodoDE);
       else            q = q.gte('data_audiencia', today); // padrão: a partir de hoje
       if (periodoATE) q = q.lte('data_audiencia', periodoATE);
-      const { data } = await q;
+      const { data, error } = await q;
+      if (error) erroPauta = error.message;
       if (data) pautaRows = data;
     }
-  } catch(e) { console.warn('pauta fetch:', e.message); }
+  } catch(e) { erroPauta = e.message; console.warn('pauta fetch:', e.message); }
 
   const avisarSemAud = !!document.getElementById('pauta-avisar-sem-aud')?.checked;
   // IDs das audiências efetivamente comunicadas a alguém neste envio — marcadas ao final
@@ -9750,8 +9887,21 @@ async function sendEnviarPauta() {
   // duplicar o aviso de uma audiência que o destinatário já recebeu por aqui.
   const idsComunicados = new Set();
 
+  // Envio agendado: os geradores montam o e-mail, mas em vez de sair ele vai para a fila.
+  const fila = [];
+  let dados = {}; // dados do item da fila que está sendo montado
+  const enviar = agendarPara
+    ? async (subject, html, to) => { fila.push(_agendaItem('pauta', agendarPara, subject, html, to, dados)); }
+    : sendViaGAS;
+  if (agendarPara && erroPauta) {
+    showToast('Não foi possível ler a pauta, nada foi agendado: ' + erroPauta);
+    btn.disabled = false; btn.textContent = 'Agendar';
+    return;
+  }
+
   let ok = 0, fail = 0, pulados = 0, semAud = 0;
   for (const c of targets) {
+    dados = {};
     // Verifica se o cliente tem audiências no período
     const nomeCliente = (c.company || c.name || '').toLowerCase();
     const aliasKeys = new Set((c.aliases || []).map(_aliasKey).filter(Boolean));
@@ -9769,24 +9919,45 @@ async function sendEnviarPauta() {
     });
     if (!audienciasCliente.length) {
       if (!avisarSemAud) { pulados++; continue; }
-      try { await notifySemAudiencias(c.name || c.company || 'Cliente', c.notifyEmail || c.email, periodoDE, periodoATE, true); semAud++; }
+      dados = { conferencia: _agendaConferencia(pautaRows, periodoDE, periodoATE, null) };
+      try { await notifySemAudiencias(c.name || c.company || 'Cliente', c.notifyEmail || c.email, periodoDE, periodoATE, true, enviar); semAud++; }
       catch(e) { fail++; console.warn('pauta sem-aud email', c.email, e.message); }
       continue;
     }
     try {
-      await notifyClientPauta(c, periodoDE, periodoATE);
+      dados = { audiencia_ids: audienciasCliente.map(r => String(r.id)) };
+      await notifyClientPauta(c, periodoDE, periodoATE, enviar);
       audienciasCliente.forEach(r => idsComunicados.add(r.id));
       ok++;
     } catch(e) { fail++; console.warn('pauta email', c.email, e.message); }
   }
   for (const c of corrTargets) {
     try {
-      const res = await notifyCorrespondentePauta(c, pautaRows, periodoDE, periodoATE, avisarSemAud, idsComunicados);
+      const conferencia = _agendaConferencia(pautaRows, periodoDE, periodoATE, c.nome || '');
+      dados = { conferencia, audiencia_ids: _agendaDoCorrespondente(pautaRows, c.nome || '').map(r => String(r.id)) };
+      const res = await notifyCorrespondentePauta(c, pautaRows, periodoDE, periodoATE, avisarSemAud, idsComunicados, enviar);
       if (res === 'sem') semAud++; else if (res === 'pulado') pulados++; else ok++;
     } catch(e) { fail++; console.warn('pauta corr email', c.email, e.message); }
   }
   if (incluiEscritorio) {
-    try { await notifyEscritorioPauta(pautaRows, periodoDE, periodoATE); ok++; } catch(e) { fail++; console.warn('pauta escritorio:', e.message); }
+    dados = {};
+    try { await notifyEscritorioPauta(pautaRows, periodoDE, periodoATE, enviar); ok++; } catch(e) { fail++; console.warn('pauta escritorio:', e.message); }
+  }
+
+  if (agendarPara) {
+    btn.disabled = false;
+    try {
+      if (!fila.length) throw new Error('nenhum e-mail a enviar para a seleção');
+      await _agendaGravar(fila);
+    } catch(e) {
+      btn.textContent = 'Agendar';
+      showToast('⚠️ Não foi possível agendar: ' + e.message);
+      return;
+    }
+    btn.textContent = 'Enviar';
+    closeEnviarPautaModal();
+    showToast(`✓ ${fila.length} e-mail(s) de pauta agendado(s) para ${agendarPara.toLocaleString('pt-BR')}${fail ? ` · ${fail} erro(s)` : ''}`);
+    return;
   }
 
   if (idsComunicados.size) {
@@ -9808,7 +9979,7 @@ async function sendEnviarPauta() {
 }
 
 // E-mail avisando que não há audiências no período selecionado (cliente ou correspondente)
-async function notifySemAudiencias(nome, email, periodoDE, periodoATE, ehCliente) {
+async function notifySemAudiencias(nome, email, periodoDE, periodoATE, ehCliente, enviar = sendViaGAS) {
   if (!_gasUrl()) throw new Error('GAS URL não configurada.');
   const periodo = _fmtPeriodo(periodoDE, periodoATE);
   const subject = `PAUTA DE AUDIÊNCIAS — ${(nome||'CLIENTE').toUpperCase()}`;
@@ -9838,7 +10009,7 @@ async function notifySemAudiencias(nome, email, periodoDE, periodoATE, ehCliente
 </table>
 </td></tr></table>
 </body></html>`;
-  await sendViaGAS(subject, html, [email]);
+  await enviar(subject, html, [email]);
 }
 
 /* ── Aliases de cliente (grupos com múltiplas razões sociais / pessoas) ──
@@ -9879,7 +10050,7 @@ function _fmtPeriodo(de, ate) {
   return new Date().toLocaleDateString('pt-BR', { day:'2-digit', month:'long', year:'numeric' });
 }
 
-async function notifyCorrespondentePauta(corr, allRows, periodoDE, periodoATE, avisarSemAud, idsComunicados) {
+async function notifyCorrespondentePauta(corr, allRows, periodoDE, periodoATE, avisarSemAud, idsComunicados, enviar = sendViaGAS) {
   if (!_gasUrl()) throw new Error('GAS URL não configurada.');
   const nome = (corr.nome || '').toLowerCase();
   const rows = allRows.filter(r =>
@@ -9888,7 +10059,7 @@ async function notifyCorrespondentePauta(corr, allRows, periodoDE, periodoATE, a
   );
   if (!rows.length) {
     if (!avisarSemAud) return 'pulado';
-    await notifySemAudiencias(corr.nome || 'Correspondente', corr.email, periodoDE, periodoATE, false);
+    await notifySemAudiencias(corr.nome || 'Correspondente', corr.email, periodoDE, periodoATE, false, enviar);
     return 'sem';
   }
   const subject = `PAUTA DE AUDIÊNCIAS — ${(corr.nome||'CORRESPONDENTE').toUpperCase()}`;
@@ -9957,12 +10128,12 @@ async function notifyCorrespondentePauta(corr, allRows, periodoDE, periodoATE, a
 </table>
 </td></tr></table>
 </body></html>`;
-  await sendViaGAS(subject, html, [corr.email]);
+  await enviar(subject, html, [corr.email]);
   // Só marca como comunicado depois do envio confirmado (sendViaGAS lança em caso de falha)
   if (idsComunicados) rows.forEach(r => idsComunicados.add(r.id));
 }
 
-async function notifyEscritorioPauta(pautaRows, periodoDE, periodoATE) {
+async function notifyEscritorioPauta(pautaRows, periodoDE, periodoATE, enviar = sendViaGAS) {
   if (!_gasUrl()) throw new Error('GAS URL não configurada.');
   const portalUrl = 'https://falaw.com.br/cliente/index.html';
   const subject   = 'PAUTA DE AUDIÊNCIAS — ESCRITÓRIO (VISÃO COMPLETA)';
@@ -10004,10 +10175,10 @@ async function notifyEscritorioPauta(pautaRows, periodoDE, periodoATE) {
 </td></tr>
 </table>
 </body></html>`;
-  await sendViaGAS(subject, html, ['fa---geral@falaw.com.br']);
+  await enviar(subject, html, ['fa---geral@falaw.com.br']);
 }
 
-async function notifyClientPauta(client, periodoDE, periodoATE) {
+async function notifyClientPauta(client, periodoDE, periodoATE, enviar = sendViaGAS) {
   if (!_gasUrl()) throw new Error('URL do Google Apps Script não configurada — configure em Configurações.');
 
   const portalUrl  = 'https://falaw.com.br/cliente/index.html';
@@ -10082,7 +10253,7 @@ async function notifyClientPauta(client, periodoDE, periodoATE) {
 </table>
 </body></html>`;
 
-  await sendViaGAS(subject, html, [client.notifyEmail || client.email]);
+  await enviar(subject, html, [client.notifyEmail || client.email]);
 }
 
 async function notifyClientsPauta() {
@@ -10109,7 +10280,7 @@ async function notifyClientsPauta() {
   showToast(`✓ Pauta enviada: ${ok} sucesso${fail ? `, ${fail} erro(s)` : ''}`);
 }
 
-async function notifyClientByEmail(client, report) {
+async function notifyClientByEmail(client, report, enviar = sendViaGAS) {
   if (!_gasUrl()) return;
 
   const portalUrl = 'https://falaw.com.br/cliente/index.html';
@@ -10184,7 +10355,7 @@ async function notifyClientByEmail(client, report) {
 </table>
 </body></html>`;
 
-  await sendViaGAS(subject, html, [client.notifyAddr || client.email]);
+  await enviar(subject, html, [client.notifyAddr || client.email]);
 }
 
 function saveReport() {
@@ -10197,6 +10368,9 @@ function saveReport() {
 
   if (!title)  { alert('Informe o título do relatório.'); return; }
   if (!file)   { alert('Selecione um arquivo.'); return; }
+
+  let agendarPara = null;
+  try { agendarPara = _agendaLerData('rep-agendar-em'); } catch(e) { alert(e.message); return; }
 
   const btn = document.getElementById('repSaveBtn');
   btn.disabled = true;
@@ -10258,7 +10432,18 @@ function saveReport() {
 
     // Notificação por email ao cliente
     const notifyAddr = clients[idx].notifyEmail || clients[idx].email;
-    if (ok && notifyAddr) {
+    let erroAgenda = null;
+    if (agendarPara) {
+      try {
+        if (!ok || !notifyAddr) throw new Error(ok ? 'cliente sem e-mail' : 'o cliente não foi salvo');
+        const fila = [];
+        await notifyClientByEmail({ ...clients[idx], notifyAddr }, report, async (subject, html, to) => {
+          fila.push(_agendaItem('relatorio', agendarPara, subject, html, to, { relatorio_id: report.id }));
+        });
+        if (!fila.length) throw new Error('e-mail não configurado');
+        await _agendaGravar(fila);
+      } catch(e) { erroAgenda = e.message; }
+    } else if (ok && notifyAddr) {
       // Mantém o email de acesso (clients[idx].email) no template; apenas envia para notifyAddr
       notifyClientByEmail({ ...clients[idx], notifyAddr }, report).catch(() => {});
     }
@@ -10272,7 +10457,9 @@ function saveReport() {
     setTimeout(() => {
       closeReportModal();
       renderClients();
-      if (ok && reportMetaSaved && fileUrl) showToast('✓ Relatório salvo e e-mail enviado ao cliente.');
+      if (erroAgenda) alert('O relatório foi salvo, mas o e-mail NÃO foi agendado nem enviado: ' + erroAgenda);
+      else if (agendarPara) showToast(`✓ Relatório salvo. E-mail agendado para ${agendarPara.toLocaleString('pt-BR')}.`);
+      else if (ok && reportMetaSaved && fileUrl) showToast('✓ Relatório salvo e e-mail enviado ao cliente.');
       else if (ok && reportMetaSaved)       showToast('✓ Relatório salvo no Cockroach (sem arquivo na nuvem).');
       else if (ok)                          showToast('⚠️ Cliente salvo, mas falhou salvar relatório no Cockroach.');
       else                                  showToast('⚠️ Erro ao salvar cliente no Supabase.');
@@ -10638,6 +10825,7 @@ function deleteReport(clientId, reportId) {
   if (idx < 0) return;
   const report = (clients[idx].reports || []).find(r => r.id === reportId);
   if (report && report.fileUrl) sbDeleteReport(report.fileUrl); // async em background
+  _agendaCancelarDoRelatorio(reportId);
   apiDeleteReportMeta(reportId);
   clients[idx].reports = (clients[idx].reports || []).filter(r => r.id !== reportId);
   localStorage.setItem(CLI_KEY, JSON.stringify(clients));
@@ -18636,6 +18824,23 @@ async function pjeSyncStart() {
 
 </script>
 
+  <!-- Envios agendados (global, usado por pautas e relatórios) -->
+  <div class="modal-overlay" id="agendamentosModal" onclick="if(event.target===this)closeAgendamentosModal()" style="display:none;z-index:10000">
+    <div class="modal" style="max-width:720px">
+      <div class="modal-header">
+        <h3>🕒 Envios agendados</h3>
+        <button type="button" class="modal-close" onclick="closeAgendamentosModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="agendamentos-lista" style="max-height:60vh;overflow-y:auto"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" onclick="openAgendamentosModal()">Atualizar</button>
+        <button type="button" class="btn btn-ghost" onclick="closeAgendamentosModal()">Fechar</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Report Upload Modal (global, fora de qualquer section) -->
   <div class="modal-overlay" id="reportModal" onclick="if(event.target===this)closeReportModal()">
     <div class="modal" style="max-width:560px">
@@ -18663,6 +18868,11 @@ async function pjeSyncStart() {
           <label>Descrição (opcional)</label>
           <textarea id="rep-desc" rows="2" placeholder="Breve descrição do conteúdo do relatório..."></textarea>
         </div>
+        <div class="form-field">
+          <label for="rep-agendar-em">🕒 Agendar o e-mail ao cliente para (opcional)</label>
+          <input id="rep-agendar-em" type="datetime-local" />
+          <small style="color:var(--c-muted)">Em branco, o e-mail sai agora. O relatório fica visível no portal assim que for salvo.</small>
+        </div>
         <!-- Opção de importar KPIs automaticamente -->
         <div id="rep-kpi-import" style="display:none;padding:12px 14px;background:rgba(13,43,94,.06);border-radius:4px;margin-bottom:8px">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px">
@@ -18683,6 +18893,7 @@ async function pjeSyncStart() {
         </div>
       </div>
       <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" onclick="openAgendamentosModal()">Ver agendamentos</button>
         <button type="button" class="btn btn-ghost" onclick="closeReportModal()">Cancelar</button>
         <button type="button" class="btn btn-primary" id="repSaveBtn" onclick="saveReport()">Enviar Relatório</button>
       </div>
