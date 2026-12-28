@@ -4,15 +4,17 @@
 
 @echo off
 setlocal
+if "%SUPABASE_ACCESS_TOKEN%"=="" (echo Defina SUPABASE_ACCESS_TOKEN & exit /b 1)
+if "%PROJURIS_CLIENT_SECRET%"=="" (echo Defina PROJURIS_CLIENT_SECRET & exit /b 1)
 
 :: ── Configurações ─────────────────────────────────────────────────────────────
 set SUPABASE_PROJECT_REF=yleofidqkimeanpuothv
-set SUPABASE_ACCESS_TOKEN=sbp_e6c9eea3c0234e458661995320fda97d88f5a50c
+:: defina SUPABASE_ACCESS_TOKEN como variavel de ambiente do Windows antes de rodar
 
 :: Secrets da API Projuris ADV
 set PROJURIS_BASE_URL=https://service.projurisadv.com.br
 set PROJURIS_CLIENT_ID=api_cliente_codigo_122785
-set PROJURIS_CLIENT_SECRET=kQFgDRJwUTRoQ8woZTckkMOrOvu2BaQE
+:: defina PROJURIS_CLIENT_SECRET como variavel de ambiente do Windows antes de rodar
 set DIAS_PAUTA=365
 
 :: ──────────────────────────────────────────────────────────────────────────────

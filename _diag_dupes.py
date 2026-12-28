@@ -1,6 +1,6 @@
-import requests, collections
+import os, requests, collections
 
-token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlsZW9maWRxa2ltZWFucHVvdGh2Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc3NDQ3Njc1MiwiZXhwIjoyMDkwMDUyNzUyfQ.j5ORA0kTEogVuzsDHh3YvneWrZMVKqyFRCkUjo7EF1k"
+token = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
 h = {"apikey": token, "Authorization": f"Bearer {token}"}
 r = requests.get(
     "https://yleofidqkimeanpuothv.supabase.co/rest/v1/pauta_audiencias",

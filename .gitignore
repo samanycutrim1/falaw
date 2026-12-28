@@ -50,3 +50,4 @@ pje-scraper/make_page.py
 # Python bytecode
 __pycache__/
 *.pyc
+cockroach-api/.env
