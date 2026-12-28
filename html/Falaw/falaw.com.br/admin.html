@@ -1355,7 +1355,10 @@
     <section id="tab-clientes" class="admin-section">
       <div class="section-header">
         <h2>Área do Cliente</h2>
-        <button type="button" class="btn btn-primary" onclick="openClientModal()">+ Novo Cliente</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-ghost" onclick="openEnviarRelatoriosModal()">📨 Enviar relatórios</button>
+          <button type="button" class="btn btn-primary" onclick="openClientModal()">+ Novo Cliente</button>
+        </div>
       </div>
 
       <!-- Stats -->
@@ -8823,7 +8826,6 @@ function openReportModal(clientId) {
   document.getElementById('rep-period').value = '';
   document.getElementById('rep-desc').value = '';
   document.getElementById('rep-file').value = '';
-  document.getElementById('rep-agendar-em').value = '';
   document.getElementById('rep-stats-preview').style.display = 'none';
   document.getElementById('rep-stats-status').style.display  = 'none';
   document.getElementById('rep-stats-grid').innerHTML = '';
@@ -9722,7 +9724,13 @@ function agendamentoReagendar(id) {
 }
 
 /* ── Envio de relatórios em lote (mês + clientes) ── */
-let _envRelPeriodoRecente = null;
+let _envRelRecente = null;       // chave do mês do último upload
+
+// Relatório sem período cai no mês do upload, no mesmo formato dos períodos do dashboard
+function _envRelRotulo(rel) {
+  const d = new Date(rel.uploadedAt || Date.now());
+  return String(rel.period || '').trim() || `${d.toLocaleDateString('pt-BR', { month: 'long' }).toUpperCase()}/${d.getFullYear()}`;
+}
 let _envRelMeses = new Map();   // "DEZEMBRO/2026" → { rotulo, periodos: [...] }
 let _envRelLinhas = [];
 
@@ -9750,16 +9758,24 @@ async function openEnviarRelatoriosModal() {
     const sb = _agendaSb();
     const periodos = await _envRelTodas(() => sb.from('ClientDashPeriod').select('*').order('created_at', { ascending: false }).order('id'));
     _envRelMeses = new Map();
-    for (const p of periodos) {
-      const rotulo = String(p.label || p.month_year || p.id).trim();
+    const mesDe = (rotulo, data) => {
       const chave = rotulo.toUpperCase();
-      if (!_envRelMeses.has(chave)) _envRelMeses.set(chave, { rotulo, periodos: [] });
-      _envRelMeses.get(chave).periodos.push(p);
+      if (!_envRelMeses.has(chave)) _envRelMeses.set(chave, { rotulo, periodos: [], relatorios: [], data: '' });
+      const mes = _envRelMeses.get(chave);
+      if (String(data || '') > mes.data) mes.data = String(data);
+      return mes;
+    };
+    for (const p of periodos) mesDe(String(p.label || p.month_year || p.id).trim(), p.created_at).periodos.push(p);
+    // Relatórios da aba Clientes (os do dashboard já entram pelos períodos)
+    for (const c of getClients()) {
+      for (const r of (c.reports || []).filter(r => !r.dashPeriodId)) {
+        mesDe(_envRelRotulo(r), r.uploadedAt).relatorios.push({ cliente: c, rel: r });
+      }
     }
-    if (!_envRelMeses.size) { lista.innerHTML = '<div style="padding:12px;font-size:12px">Nenhum período cadastrado.</div>'; return; }
+    _envRelMeses = new Map([..._envRelMeses].sort((a, b) => b[1].data.localeCompare(a[1].data)));
+    if (!_envRelMeses.size) { lista.innerHTML = '<div style="padding:12px;font-size:12px">Nenhum relatório cadastrado.</div>'; return; }
     sel.innerHTML = [..._envRelMeses].map(([chave, mes]) => `<option value="${escHtml(chave)}">${escHtml(mes.rotulo)}</option>`).join('');
-    const recente = [..._envRelMeses].find(([, mes]) => mes.periodos.some(p => p.id === _envRelPeriodoRecente));
-    if (recente) sel.value = recente[0];
+    if (_envRelMeses.has(_envRelRecente)) sel.value = _envRelRecente;
     await envRelListar();
   } catch(e) { lista.innerHTML = `<div style="padding:12px;font-size:12px;color:#b91c1c">Erro: ${escHtml(e.message)}</div>`; }
 }
@@ -9780,7 +9796,7 @@ async function envRelListar() {
   try {
     const sb = _agendaSb();
     const ids = mes.periodos.map(p => p.id);
-    const kpis = await _envRelTodas(() => sb.from('ClientDashKpi').select('id,period_id').in('period_id', ids).order('id'));
+    const kpis = ids.length ? await _envRelTodas(() => sb.from('ClientDashKpi').select('id,period_id').in('period_id', ids).order('id')) : [];
     if (document.getElementById('envrel-mes').value !== chave) return; // o mês mudou durante a consulta
     const comDados = new Set(kpis.map(k => k.period_id));
     const clientes = getClients();
@@ -9790,6 +9806,11 @@ async function envRelListar() {
       if (!c || !comDados.has(p.id) || linhas.some(l => l.cliente.id === c.id)) continue;
       const rel = (c.reports || []).find(r => r.dashPeriodId === p.id);
       linhas.push({ cliente: c, periodo: String(p.label || p.month_year || p.id).trim(), relatorioId: rel ? rel.id : null,
+        email: c.notifyEmail || c.email || '', nome: c.company || c.name || '—', situacao: '' });
+    }
+    for (const { cliente: c, rel } of mes.relatorios) {
+      if (linhas.some(l => l.cliente.id === c.id)) continue;
+      linhas.push({ cliente: c, periodo: _envRelRotulo(rel), relatorioId: rel.id,
         email: c.notifyEmail || c.email || '', nome: c.company || c.name || '—', situacao: '' });
     }
     linhas.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
@@ -9814,7 +9835,7 @@ async function envRelListar() {
           <span style="display:block;font-size:11px;color:var(--c-muted);word-break:break-all">${escHtml(l.email || 'sem e-mail cadastrado')}</span>
           ${l.situacao ? `<span style="display:block;font-size:11px;color:#1B7A4E">✓ ${escHtml(l.situacao)}</span>` : ''}
         </span>
-      </label>`).join('') : '<div style="padding:12px;font-size:12px">Nenhum cliente com dados neste mês.</div>';
+      </label>`).join('') : '<div style="padding:12px;font-size:12px">Nenhum cliente com relatório neste mês.</div>';
   } catch(e) { lista.innerHTML = `<div style="padding:12px;font-size:12px;color:#b91c1c">Erro: ${escHtml(e.message)}</div>`; }
 }
 
@@ -10396,84 +10417,6 @@ async function notifyClientsPauta() {
   showToast(`✓ Pauta enviada: ${ok} sucesso${fail ? `, ${fail} erro(s)` : ''}`);
 }
 
-async function notifyClientByEmail(client, report, enviar = sendViaGAS) {
-  if (!_gasUrl()) return;
-
-  const portalUrl = 'https://falaw.com.br/cliente/index.html';
-  const clientName = client.name || client.company || 'Cliente';
-  const periodLabel = report.period || '';
-  const subject = `RELATÓRIO MENSAL - ${clientName.toUpperCase()} - ${periodLabel || 'SEM PERÍODO'}`;
-
-  const html = `<!DOCTYPE html>
-<html lang="pt-BR">
-<head><meta charset="UTF-8"><title>${escHtml(subject)}</title></head>
-<body style="margin:0;padding:0;background:#f4f2ef;font-family:Georgia,serif;">
-<table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f2ef;">
-<tr><td align="center" style="padding:40px 16px;">
-<table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;">
-
-  <!-- Cabeçalho -->
-  <tr><td style="background:#060E1A;padding:32px 40px;border-radius:4px 4px 0 0;">
-    <img src="https://falaw.com.br/assets/images/Falaw/falaw.com.br/wp-content/uploads/2024/06/fa-logo-branco-1.png" alt="Falaw Advogados" style="display:block;height:36px;width:auto;margin-bottom:14px;" />
-    <p style="font-family:monospace;font-size:9px;letter-spacing:.16em;text-transform:uppercase;color:#4a90d9;margin:0 0 4px 0;">FALAW ADVOGADOS</p>
-    <p style="font-family:monospace;font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:rgba(247,245,242,.4);margin:0;">Portal do Cliente</p>
-  </td></tr>
-
-  <!-- Corpo -->
-  <tr><td style="background:#ffffff;padding:44px 40px 36px;">
-    <p style="font-family:Georgia,serif;font-size:18px;color:#060E1A;margin:0 0 24px 0;line-height:1.4;">
-      Olá, <strong>${escHtml(clientName)}</strong>,
-    </p>
-    <p style="font-family:Georgia,serif;font-size:16px;line-height:1.8;color:#1a1a1a;margin:0 0 12px 0;">
-      Seu relatório${periodLabel ? ` referente ao mês de <strong>${escHtml(periodLabel)}</strong>` : ''} já está disponível em nosso portal.
-    </p>
-    <p style="font-family:Georgia,serif;font-size:16px;line-height:1.8;color:#1a1a1a;margin:0 0 32px 0;">
-      Para acessá-lo, clique no botão abaixo e informe suas credenciais de acesso.
-    </p>
-
-    <!-- Botão -->
-    <table cellpadding="0" cellspacing="0" style="margin-bottom:36px;"><tr>
-      <td style="background:#0D2B5E;border-radius:3px;">
-        <a href="${portalUrl}" style="display:inline-block;padding:16px 32px;font-family:monospace;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#ffffff;text-decoration:none;">
-          Acessar portal &rarr;
-        </a>
-      </td>
-    </tr></table>
-
-    <!-- Credenciais -->
-    <table cellpadding="0" cellspacing="0" style="width:100%;border:1px solid #e8e4df;border-radius:3px;margin-bottom:8px;">
-      <tr><td colspan="2" style="padding:14px 20px 10px;border-bottom:1px solid #e8e4df;">
-        <p style="font-family:monospace;font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:#7A7672;margin:0;">Suas credenciais de acesso</p>
-      </td></tr>
-      <tr>
-        <td style="padding:12px 20px;font-family:monospace;font-size:11px;color:#7A7672;width:40%;border-bottom:1px solid #f0ede8;">E-mail</td>
-        <td style="padding:12px 20px;font-family:monospace;font-size:12px;color:#060E1A;font-weight:600;border-bottom:1px solid #f0ede8;">${escHtml(client.email || '')}</td>
-      </tr>
-      <tr>
-        <td style="padding:12px 20px;font-family:monospace;font-size:11px;color:#7A7672;">Código de acesso</td>
-        <td style="padding:12px 20px;font-family:monospace;font-size:12px;color:#060E1A;font-weight:600;">${escHtml(client.code || '')}</td>
-      </tr>
-    </table>
-
-    <p style="font-family:monospace;font-size:10px;color:#b0aba5;margin:20px 0 0 0;">
-      Em caso de dúvidas, entre em contato conosco respondendo este e-mail.
-    </p>
-  </td></tr>
-
-  <!-- Rodapé -->
-  <tr><td style="background:#f7f5f2;padding:24px 40px;border-radius:0 0 4px 4px;border-top:1px solid #e8e4df;">
-    <p style="font-family:monospace;font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:#7A7672;margin:0 0 4px 0;">FALAW ADVOGADOS</p>
-    <p style="font-family:monospace;font-size:9px;color:#b0aba5;margin:0;">Av. Francisco Matarazzo, 1752 &middot; Salas 414 e 415 &middot; São Paulo / SP</p>
-  </td></tr>
-
-</table>
-</td></tr>
-</table>
-</body></html>`;
-
-  await enviar(subject, html, [client.notifyAddr || client.email]);
-}
-
 function saveReport() {
   const clientId = document.getElementById('rep-client-id').value;
   const title    = document.getElementById('rep-title').value.trim();
@@ -10484,9 +10427,6 @@ function saveReport() {
 
   if (!title)  { alert('Informe o título do relatório.'); return; }
   if (!file)   { alert('Selecione um arquivo.'); return; }
-
-  let agendarPara = null;
-  try { agendarPara = _agendaLerData('rep-agendar-em'); } catch(e) { alert(e.message); return; }
 
   const btn = document.getElementById('repSaveBtn');
   btn.disabled = true;
@@ -10546,23 +10486,8 @@ function saveReport() {
     localStorage.setItem(CLI_KEY, JSON.stringify(clients));
     const ok = await sbSaveClient(clients[idx]);
 
-    // Notificação por email ao cliente
-    const notifyAddr = clients[idx].notifyEmail || clients[idx].email;
-    let erroAgenda = null;
-    if (agendarPara) {
-      try {
-        if (!ok || !notifyAddr) throw new Error(ok ? 'cliente sem e-mail' : 'o cliente não foi salvo');
-        const fila = [];
-        await notifyClientByEmail({ ...clients[idx], notifyAddr }, report, async (subject, html, to) => {
-          fila.push(_agendaItem('relatorio', agendarPara, subject, html, to, { relatorio_id: report.id }));
-        });
-        if (!fila.length) throw new Error('e-mail não configurado');
-        await _agendaGravar(fila);
-      } catch(e) { erroAgenda = e.message; }
-    } else if (ok && notifyAddr) {
-      // Mantém o email de acesso (clients[idx].email) no template; apenas envia para notifyAddr
-      notifyClientByEmail({ ...clients[idx], notifyAddr }, report).catch(() => {});
-    }
+    // O e-mail sai em lote pelo botão "Enviar relatórios"
+    _envRelRecente = _envRelRotulo(report).toUpperCase();
 
     // Auto-importar KPIs se Excel e checkbox marcado
     const autoKpi = document.getElementById('rep-auto-kpi');
@@ -10573,15 +10498,13 @@ function saveReport() {
     setTimeout(() => {
       closeReportModal();
       renderClients();
-      if (erroAgenda) alert('O relatório foi salvo, mas o e-mail NÃO foi agendado nem enviado: ' + erroAgenda);
-      else if (agendarPara) showToast(`✓ Relatório salvo. E-mail agendado para ${agendarPara.toLocaleString('pt-BR')}.`);
-      else if (ok && reportMetaSaved && fileUrl) showToast('✓ Relatório salvo e e-mail enviado ao cliente.');
+      if (ok && reportMetaSaved && fileUrl) showToast('✓ Relatório salvo. Envie o e-mail por "Enviar relatórios".');
       else if (ok && reportMetaSaved)       showToast('✓ Relatório salvo no Cockroach (sem arquivo na nuvem).');
       else if (ok)                          showToast('⚠️ Cliente salvo, mas falhou salvar relatório no Cockroach.');
       else                                  showToast('⚠️ Erro ao salvar cliente no Supabase.');
     }, 200);
   };
-  reader.onerror = () => { alert('Erro ao ler o arquivo.'); btn.disabled = false; btn.textContent = 'Enviar Relatório'; };
+  reader.onerror = () => { alert('Erro ao ler o arquivo.'); btn.disabled = false; btn.textContent = 'Salvar Relatório'; };
   reader.readAsDataURL(file);
 }
 
@@ -11974,7 +11897,12 @@ async function cliDashSaveExcel() {
     }
 
     // O e-mail não sai no upload: é enviado em lote pelo botão "Enviar relatórios"
-    _envRelPeriodoRecente = periodId;
+    _envRelRecente = null;
+    try {
+      const { data: ps } = await cliDashApi(`/api/client-dash/${encodeURIComponent(_cliDashClientId)}/periods`);
+      const per = (ps || []).find(p => p.id === periodId);
+      if (per) _envRelRecente = String(per.label || per.month_year || per.id).trim().toUpperCase();
+    } catch(_) { /* o modal abre no mês mais recente */ }
     setStatus(`✓ Concluído! ${cliKpiRows.length} KPIs computados e salvos a partir de "${filename}". Quando terminar os uploads, clique em "Enviar relatórios".`);
   } catch(e) {
     setStatus('Erro: ' + e.message);
@@ -18973,7 +18901,7 @@ async function pjeSyncStart() {
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
           <div class="form-field">
             <label>Período</label>
-            <input id="rep-period" type="text" placeholder="Jan - Mar 2026" />
+            <input id="rep-period" type="text" placeholder="DEZEMBRO/2026" />
           </div>
           <div class="form-field">
             <label>Arquivo *</label>
@@ -18984,11 +18912,7 @@ async function pjeSyncStart() {
           <label>Descrição (opcional)</label>
           <textarea id="rep-desc" rows="2" placeholder="Breve descrição do conteúdo do relatório..."></textarea>
         </div>
-        <div class="form-field">
-          <label for="rep-agendar-em">🕒 Agendar o e-mail ao cliente para (opcional)</label>
-          <input id="rep-agendar-em" type="datetime-local" />
-          <small style="color:var(--c-muted)">Em branco, o e-mail sai agora. O relatório fica visível no portal assim que for salvo.</small>
-        </div>
+        <p style="font-size:12px;color:var(--c-muted);margin:0 0 12px">O e-mail não sai ao salvar. Depois dos uploads, use <strong>Enviar relatórios</strong> para avisar os clientes de uma vez.</p>
         <!-- Opção de importar KPIs automaticamente -->
         <div id="rep-kpi-import" style="display:none;padding:12px 14px;background:rgba(13,43,94,.06);border-radius:4px;margin-bottom:8px">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px">
@@ -19011,7 +18935,7 @@ async function pjeSyncStart() {
       <div class="modal-footer">
         <button type="button" class="btn btn-ghost" onclick="openAgendamentosModal()">Ver agendamentos</button>
         <button type="button" class="btn btn-ghost" onclick="closeReportModal()">Cancelar</button>
-        <button type="button" class="btn btn-primary" id="repSaveBtn" onclick="saveReport()">Enviar Relatório</button>
+        <button type="button" class="btn btn-primary" id="repSaveBtn" onclick="saveReport()">Salvar Relatório</button>
       </div>
     </div>
   </div>
