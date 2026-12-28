@@ -1581,7 +1581,10 @@
     <section id="tab-cli-dash" class="admin-section">
       <div class="section-header">
         <h2>Dashboard — Clientes</h2>
-        <button type="button" class="btn btn-primary" id="cli-dash-new-period-btn" style="display:none" onclick="cliDashOpenPeriodModal()">+ Novo Período</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-ghost" onclick="openEnviarRelatoriosModal()">📨 Enviar relatórios</button>
+          <button type="button" class="btn btn-primary" id="cli-dash-new-period-btn" style="display:none" onclick="cliDashOpenPeriodModal()">+ Novo Período</button>
+        </div>
       </div>
 
       <!-- Seletor de cliente -->
@@ -1723,6 +1726,7 @@
           </div>
           <div id="cli-xl-status" style="display:none;font-family:var(--f-mono);font-size:11px;color:var(--c-muted);margin-bottom:12px;"></div>
           <button type="button" class="btn btn-primary" onclick="cliDashSaveExcel()">Salvar dados no Supabase</button>
+          <button type="button" class="btn btn-ghost" onclick="openEnviarRelatoriosModal()">📨 Enviar relatórios</button>
         </div>
 
 
@@ -8831,36 +8835,6 @@ function openReportModal(clientId) {
 
 function closeReportModal() { document.getElementById('reportModal').classList.remove('open'); }
 
-/** Mostra modal de confirmação de e-mail. Retorna Promise<boolean>. */
-function _confirmEmailSend(email, company, period) {
-  return new Promise(resolve => {
-    // Criar modal se não existir
-    let m = document.getElementById('emailConfirmModal');
-    if (!m) {
-      m = document.createElement('div');
-      m.id = 'emailConfirmModal';
-      m.style.cssText = 'display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.45);align-items:center;justify-content:center;';
-      m.innerHTML = `
-        <div style="background:#fff;border-radius:12px;padding:32px 28px;max-width:420px;width:90%;box-shadow:0 8px 32px rgba(0,0,0,.18);font-family:IBM Plex Mono,monospace;">
-          <div style="font-size:22px;margin-bottom:6px;">✉ Enviar e-mail?</div>
-          <div id="emailConfirmBody" style="color:#444;font-size:13px;line-height:1.6;margin-bottom:20px;"></div>
-          <div style="display:flex;gap:10px;justify-content:flex-end;">
-            <button id="emailConfirmNo"  style="padding:8px 20px;border:1px solid #ccc;border-radius:6px;background:#f5f5f5;cursor:pointer;font-size:13px;">Não enviar</button>
-            <button id="emailConfirmYes" style="padding:8px 20px;border:none;border-radius:6px;background:#7B1A2E;color:#fff;cursor:pointer;font-size:13px;font-weight:600;">Enviar agora</button>
-          </div>
-        </div>`;
-      document.body.appendChild(m);
-    }
-    document.getElementById('emailConfirmBody').innerHTML =
-      `Deseja notificar <strong>${company || email}</strong> sobre o relatório <strong>${period}</strong>?<br><span style="color:#888;font-size:12px;">${email}</span>`;
-    m.style.display = 'flex';
-    const cleanup = (val) => { m.style.display = 'none'; resolve(val); };
-    document.getElementById('emailConfirmYes').onclick = () => cleanup(true);
-    document.getElementById('emailConfirmNo').onclick  = () => cleanup(false);
-    m.onclick = (e) => { if (e.target === m) cleanup(false); };
-  });
-}
-
 /* ══════════════════════════════════════
    INFORMATIVOS — geração por IA + envio
 ══════════════════════════════════════ */
@@ -9573,7 +9547,7 @@ async function sendViaGAS(subject, html, subscribers, replyTo) {
   return true;
 }
 
-async function notifyClientDashboard(client, periodLabel) {
+async function notifyClientDashboard(client, periodLabel, enviar = sendViaGAS) {
   if (!_gasUrl()) throw new Error('URL do Google Apps Script não configurada — configure em Configurações.');
   const portalUrl = 'https://falaw.com.br/cliente/index.html';
   const clientName = client.name || client.company || 'Cliente';
@@ -9624,7 +9598,7 @@ async function notifyClientDashboard(client, periodLabel) {
   </td></tr>
 </table></td></tr></table>
 </body></html>`;
-  await sendViaGAS(subject, html, [client.notifyAddr || client.email]);
+  await enviar(subject, html, [client.notifyAddr || client.email]);
 }
 
 /* ── Envios agendados (pautas e relatórios) ──
@@ -9745,6 +9719,148 @@ function agendamentoReagendar(id) {
   try { quando = _agendaLerData('agenda-data-' + id); } catch(e) { showToast(e.message); return; }
   if (!quando) { showToast('Informe a nova data.'); return; }
   _agendaAlterar(id, { enviar_em: quando.toISOString() }, '✓ Data do envio alterada.');
+}
+
+/* ── Envio de relatórios em lote (mês + clientes) ── */
+let _envRelPeriodoRecente = null;
+let _envRelMeses = new Map();   // "DEZEMBRO/2026" → { rotulo, periodos: [...] }
+let _envRelLinhas = [];
+
+// O PostgREST devolve no máximo 1000 linhas por consulta
+async function _envRelTodas(consulta) {
+  const linhas = [];
+  for (let de = 0; ; de += 1000) {
+    const { data, error } = await consulta().range(de, de + 999);
+    if (error) throw new Error(error.message);
+    linhas.push(...data);
+    if (data.length < 1000) return linhas;
+  }
+}
+
+async function openEnviarRelatoriosModal() {
+  const m = document.getElementById('enviarRelatoriosModal');
+  m.style.display = 'flex'; m.classList.add('open');
+  const sel = document.getElementById('envrel-mes');
+  const lista = document.getElementById('envrel-clientes');
+  document.getElementById('envrel-agendar-em').value = '';
+  document.getElementById('envrel-enviar').textContent = 'Enviar agora';
+  sel.innerHTML = ''; _envRelLinhas = [];
+  lista.innerHTML = '<div style="padding:12px;font-size:12px">Carregando…</div>';
+  try {
+    const sb = _agendaSb();
+    const periodos = await _envRelTodas(() => sb.from('ClientDashPeriod').select('*').order('created_at', { ascending: false }).order('id'));
+    _envRelMeses = new Map();
+    for (const p of periodos) {
+      const rotulo = String(p.label || p.month_year || p.id).trim();
+      const chave = rotulo.toUpperCase();
+      if (!_envRelMeses.has(chave)) _envRelMeses.set(chave, { rotulo, periodos: [] });
+      _envRelMeses.get(chave).periodos.push(p);
+    }
+    if (!_envRelMeses.size) { lista.innerHTML = '<div style="padding:12px;font-size:12px">Nenhum período cadastrado.</div>'; return; }
+    sel.innerHTML = [..._envRelMeses].map(([chave, mes]) => `<option value="${escHtml(chave)}">${escHtml(mes.rotulo)}</option>`).join('');
+    const recente = [..._envRelMeses].find(([, mes]) => mes.periodos.some(p => p.id === _envRelPeriodoRecente));
+    if (recente) sel.value = recente[0];
+    await envRelListar();
+  } catch(e) { lista.innerHTML = `<div style="padding:12px;font-size:12px;color:#b91c1c">Erro: ${escHtml(e.message)}</div>`; }
+}
+
+function closeEnviarRelatoriosModal() {
+  const m = document.getElementById('enviarRelatoriosModal');
+  m.style.display = 'none'; m.classList.remove('open');
+}
+
+// Lista só os clientes que já têm dados carregados no mês escolhido
+async function envRelListar() {
+  const chave = document.getElementById('envrel-mes').value;
+  const mes = _envRelMeses.get(chave);
+  const lista = document.getElementById('envrel-clientes');
+  _envRelLinhas = [];
+  if (!mes) return;
+  lista.innerHTML = '<div style="padding:12px;font-size:12px">Carregando…</div>';
+  try {
+    const sb = _agendaSb();
+    const ids = mes.periodos.map(p => p.id);
+    const kpis = await _envRelTodas(() => sb.from('ClientDashKpi').select('id,period_id').in('period_id', ids).order('id'));
+    if (document.getElementById('envrel-mes').value !== chave) return; // o mês mudou durante a consulta
+    const comDados = new Set(kpis.map(k => k.period_id));
+    const clientes = getClients();
+    const linhas = [];
+    for (const p of mes.periodos) {
+      const c = clientes.find(x => x.id === p.client_id);
+      if (!c || !comDados.has(p.id) || linhas.some(l => l.cliente.id === c.id)) continue;
+      const rel = (c.reports || []).find(r => r.dashPeriodId === p.id);
+      linhas.push({ cliente: c, periodo: String(p.label || p.month_year || p.id).trim(), relatorioId: rel ? rel.id : null,
+        email: c.notifyEmail || c.email || '', nome: c.company || c.name || '—', situacao: '' });
+    }
+    linhas.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+
+    // Marca quem já recebeu ou já tem envio agendado, para não repetir
+    try {
+      const { data } = await sb.from('envios_agendados').select('assunto,status,enviar_em')
+        .eq('tipo', 'relatorio').in('status', ['pendente','enviando','enviado']);
+      for (const l of linhas) {
+        const assunto = `RELATÓRIO MENSAL - ${(l.cliente.name || l.cliente.company || 'Cliente').toUpperCase()} - ${l.periodo.toUpperCase()}`;
+        const e = (data || []).find(x => x.assunto === assunto);
+        if (e) l.situacao = `${e.status === 'enviado' ? 'Enviado' : 'Agendado'} ${new Date(e.enviar_em).toLocaleString('pt-BR')}`;
+      }
+    } catch(e) { console.warn('situação dos envios:', e.message); }
+    if (document.getElementById('envrel-mes').value !== chave) return;
+
+    _envRelLinhas = linhas;
+    lista.innerHTML = linhas.length ? linhas.map((l, i) => `
+      <label style="display:flex;align-items:flex-start;gap:10px;padding:10px 14px;border-bottom:1px solid var(--c-divider);font-size:13px;cursor:pointer">
+        <input type="checkbox" class="envrel-cb" data-idx="${i}" ${l.email ? '' : 'disabled'} style="width:14px;height:14px;margin-top:3px" />
+        <span style="flex:1;min-width:0">${escHtml(l.nome)}
+          <span style="display:block;font-size:11px;color:var(--c-muted);word-break:break-all">${escHtml(l.email || 'sem e-mail cadastrado')}</span>
+          ${l.situacao ? `<span style="display:block;font-size:11px;color:#1B7A4E">✓ ${escHtml(l.situacao)}</span>` : ''}
+        </span>
+      </label>`).join('') : '<div style="padding:12px;font-size:12px">Nenhum cliente com dados neste mês.</div>';
+  } catch(e) { lista.innerHTML = `<div style="padding:12px;font-size:12px;color:#b91c1c">Erro: ${escHtml(e.message)}</div>`; }
+}
+
+// "Selecionar todos" pula quem já recebeu ou está agendado (dá para marcar à mão)
+function envRelMarcar(val) {
+  document.querySelectorAll('.envrel-cb').forEach(cb => {
+    cb.checked = val && !cb.disabled && !_envRelLinhas[+cb.dataset.idx].situacao;
+  });
+}
+
+async function envRelEnviar() {
+  const marcados = [...document.querySelectorAll('.envrel-cb:checked')].map(cb => _envRelLinhas[+cb.dataset.idx]).filter(Boolean);
+  if (!marcados.length) { showToast('Selecione ao menos um cliente.'); return; }
+  if (!_gasUrl()) { showToast('URL do Google Apps Script não configurada em Configurações.'); return; }
+  let quando = null;
+  try { quando = _agendaLerData('envrel-agendar-em'); } catch(e) { showToast(e.message); return; }
+  if (!quando && !confirm(`Enviar agora o relatório para ${marcados.length} cliente(s)?\n\n` + marcados.map(l => l.nome).join('\n'))) return;
+
+  const btn = document.getElementById('envrel-enviar');
+  btn.disabled = true; btn.textContent = quando ? 'Agendando…' : 'Enviando…';
+  const fila = [], enviados = [], falhas = [];
+  for (const l of marcados) {
+    const c = l.cliente;
+    const enviar = async (assunto, html, to) => {
+      const item = _agendaItem('relatorio', quando || new Date(), assunto, html, to, { relatorio_id: l.relatorioId });
+      if (quando) { fila.push(item); return; }
+      await sendViaGAS(assunto, html, to);
+      enviados.push({ ...item, status: 'enviado', enviado_em: new Date().toISOString() });
+    };
+    try {
+      await notifyClientDashboard({ name: c.name || c.company, company: c.company, email: c.email, notifyAddr: l.email, code: c.code || '' }, l.periodo, enviar);
+    } catch(e) { falhas.push(`${l.nome}: ${e.message}`); }
+  }
+  if (quando) {
+    try { if (fila.length) await _agendaGravar(fila); }
+    catch(e) { fila.length = 0; falhas.push('Nada foi agendado: ' + e.message); }
+  } else if (enviados.length) {
+    // histórico dos envios imediatos; se falhar, o e-mail já saiu
+    try { await _agendaGravar(enviados); } catch(e) { console.warn('histórico de envio:', e.message); }
+  }
+  btn.disabled = false; btn.textContent = quando ? 'Agendar' : 'Enviar agora';
+  if (falhas.length) alert('Falhas:\n\n' + falhas.join('\n'));
+  if (quando ? fila.length : enviados.length) {
+    showToast(quando ? `✓ ${fila.length} relatório(s) agendado(s) para ${quando.toLocaleString('pt-BR')}` : `✓ ${enviados.length} relatório(s) enviado(s)`);
+    closeEnviarRelatoriosModal();
+  }
 }
 
 /* ── Modal Enviar Pauta ── */
@@ -11857,40 +11973,9 @@ async function cliDashSaveExcel() {
       showToast('⚠️ Falhou registrar o relatório para download do cliente: ' + (re && re.message || re));
     }
 
-    // Notificar cliente por e-mail via n8n — perguntar antes de enviar
-    try {
-      const clients2 = getClients();
-      const cliRow = clients2.find(c => c.id === _cliDashClientId);
-      if (cliRow) {
-        // Tentar obter label do período; usar periodId como fallback
-        let periodLabel = periodId;
-        try {
-          const { data: periodsList } = await cliDashApi(`/api/client-dash/${encodeURIComponent(_cliDashClientId)}/periods`);
-          const period = (periodsList || []).find(p => p.id === periodId);
-          periodLabel = (period && (period.label || period.month_year)) || periodId;
-        } catch(_) { /* usa periodId como label */ }
-
-        const notifyAddr = cliRow.notifyEmail || cliRow.email;
-        if (notifyAddr) {
-          const doSend = await _confirmEmailSend(notifyAddr, cliRow.company || cliRow.name, periodLabel);
-          if (doSend) {
-            await notifyClientDashboard({
-              name: cliRow.name || cliRow.company,
-              company: cliRow.company,
-              email: cliRow.email,
-              notifyAddr,
-              code: cliRow.code || ''
-            }, periodLabel);
-            showToast(`E-mail enviado para ${notifyAddr}`);
-          } else {
-            showToast('E-mail não enviado.');
-          }
-        }
-      }
-    } catch(ne) {
-      console.warn('notify:', ne);
-      showToast('⚠️ E-mail NÃO enviado: ' + (ne && ne.message || ne));
-    }
+    // O e-mail não sai no upload: é enviado em lote pelo botão "Enviar relatórios"
+    _envRelPeriodoRecente = periodId;
+    setStatus(`✓ Concluído! ${cliKpiRows.length} KPIs computados e salvos a partir de "${filename}". Quando terminar os uploads, clique em "Enviar relatórios".`);
   } catch(e) {
     setStatus('Erro: ' + e.message);
     console.error(e);
@@ -18823,6 +18908,37 @@ async function pjeSyncStart() {
 
 
 </script>
+
+  <!-- Envio de relatórios em lote -->
+  <div class="modal-overlay" id="enviarRelatoriosModal" onclick="if(event.target===this)closeEnviarRelatoriosModal()" style="display:none">
+    <div class="modal" style="max-width:640px">
+      <div class="modal-header">
+        <h3>📨 Enviar relatórios</h3>
+        <button type="button" class="modal-close" onclick="closeEnviarRelatoriosModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-field">
+          <label for="envrel-mes">Mês</label>
+          <select id="envrel-mes" onchange="envRelListar()"></select>
+        </div>
+        <div style="display:flex;gap:8px;margin-bottom:8px">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="envRelMarcar(true)">Selecionar todos</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="envRelMarcar(false)">Desmarcar todos</button>
+        </div>
+        <div id="envrel-clientes" style="max-height:260px;overflow-y:auto;border:1px solid var(--c-divider);border-radius:4px"></div>
+        <div class="form-field" style="margin:14px 0 0">
+          <label for="envrel-agendar-em">🕒 Agendar envio para (opcional)</label>
+          <input id="envrel-agendar-em" type="datetime-local" oninput="document.getElementById('envrel-enviar').textContent = this.value ? 'Agendar' : 'Enviar agora'" />
+          <small style="color:var(--c-muted)">Em branco, envia agora.</small>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" onclick="openAgendamentosModal()">Ver agendamentos</button>
+        <button type="button" class="btn btn-ghost" onclick="closeEnviarRelatoriosModal()">Cancelar</button>
+        <button type="button" class="btn btn-primary" id="envrel-enviar" onclick="envRelEnviar()">Enviar agora</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Envios agendados (global, usado por pautas e relatórios) -->
   <div class="modal-overlay" id="agendamentosModal" onclick="if(event.target===this)closeAgendamentosModal()" style="display:none;z-index:10000">
