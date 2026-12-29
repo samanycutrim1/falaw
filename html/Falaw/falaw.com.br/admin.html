@@ -2015,7 +2015,7 @@
             <div class="form-field" style="margin:14px 0 0">
               <label for="pauta-teste">✉️ Enviar só para outro e-mail (opcional)</label>
               <input id="pauta-teste" type="text" placeholder="seu.nome@falaw.com.br" />
-              <small style="color:var(--c-muted)">Para teste: se preencher, vai somente para este e-mail (os selecionados não recebem), com [TESTE] no assunto. Separe vários por vírgula.</small>
+              <small style="color:var(--c-muted)">Para teste: se preencher, vai somente para este e-mail (os selecionados não recebem), com [TESTE] no assunto. Sem ninguém marcado, vai a pauta completa. Separe vários por vírgula.</small>
             </div>
             <div class="form-field" style="margin:14px 0 0">
               <label for="pauta-agendar-em">🕒 Agendar envio para (opcional)</label>
@@ -10166,14 +10166,17 @@ async function sendEnviarPauta() {
     const c = _pautaDestCorrespondentes[+cb.dataset.idx];
     if (c) corrTargets.push(c);
   });
-  const incluiEscritorio = document.getElementById('pauta-dest-escritorio').checked;
-  if (!targets.length && !corrTargets.length && !incluiEscritorio) { showToast('Selecione ao menos um destinatário.'); return; }
+  let incluiEscritorio = document.getElementById('pauta-dest-escritorio').checked;
 
   let agendarPara = null;
   try { agendarPara = _agendaLerData('pauta-agendar-em'); } catch(e) { showToast(e.message); return; }
 
   const teste = document.getElementById('pauta-teste').value.split(/[,;\s]+/).filter(Boolean);
   if (teste.some(e => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))) { showToast('Confira o e-mail digitado.'); return; }
+  if (!targets.length && !corrTargets.length && !incluiEscritorio) {
+    if (!teste.length) { showToast('Selecione ao menos um destinatário.'); return; }
+    incluiEscritorio = true; // teste sem ninguém marcado: vai a pauta completa
+  }
 
   const btn = document.getElementById('btn-enviar-pauta-send');
   btn.disabled = true; btn.textContent = agendarPara ? 'Agendando…' : 'Enviando…';
