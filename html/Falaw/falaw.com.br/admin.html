@@ -2013,6 +2013,11 @@
             </div>
 
             <div class="form-field" style="margin:14px 0 0">
+              <label for="pauta-teste">✉️ Enviar só para outro e-mail (opcional)</label>
+              <input id="pauta-teste" type="text" placeholder="seu.nome@falaw.com.br" />
+              <small style="color:var(--c-muted)">Para teste: se preencher, vai somente para este e-mail (os selecionados não recebem), com [TESTE] no assunto. Separe vários por vírgula.</small>
+            </div>
+            <div class="form-field" style="margin:14px 0 0">
               <label for="pauta-agendar-em">🕒 Agendar envio para (opcional)</label>
               <input id="pauta-agendar-em" type="datetime-local" oninput="document.getElementById('btn-enviar-pauta-send').textContent = this.value ? 'Agendar' : 'Enviar'" />
               <small style="color:var(--c-muted)">Em branco, envia agora.</small>
@@ -10066,6 +10071,7 @@ async function openEnviarPautaModal() {
   document.getElementById('enviarPautaModal').style.display = 'flex';
   document.getElementById('pauta-dest-escritorio').checked = false;
   document.getElementById('pauta-agendar-em').value = '';
+  document.getElementById('pauta-teste').value = '';
   document.getElementById('btn-enviar-pauta-send').textContent = 'Enviar';
   const listEl = document.getElementById('pauta-dest-clientes');
   const corrEl = document.getElementById('pauta-dest-corrs');
@@ -10166,6 +10172,9 @@ async function sendEnviarPauta() {
   let agendarPara = null;
   try { agendarPara = _agendaLerData('pauta-agendar-em'); } catch(e) { showToast(e.message); return; }
 
+  const teste = document.getElementById('pauta-teste').value.split(/[,;\s]+/).filter(Boolean);
+  if (teste.some(e => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))) { showToast('Confira o e-mail digitado.'); return; }
+
   const btn = document.getElementById('btn-enviar-pauta-send');
   btn.disabled = true; btn.textContent = agendarPara ? 'Agendando…' : 'Enviando…';
 
@@ -10201,9 +10210,13 @@ async function sendEnviarPauta() {
   // Envio agendado: os geradores montam o e-mail, mas em vez de sair ele vai para a fila.
   const fila = [];
   let dados = {}; // dados do item da fila que está sendo montado
-  const enviar = agendarPara
-    ? async (subject, html, to) => { fila.push(_agendaItem('pauta', agendarPara, subject, html, to, dados)); }
+  const entregar = agendarPara
+    ? async (subject, html, to) => { fila.push(_agendaItem('pauta', agendarPara, subject, html, to, teste.length ? {} : dados)); }
     : sendViaGAS;
+  // teste: troca todos os destinatários e não vincula as audiências ao envio
+  const enviar = teste.length
+    ? (subject, html) => entregar('[TESTE] ' + subject, html, teste)
+    : entregar;
   if (agendarPara && erroPauta) {
     showToast('Não foi possível ler a pauta, nada foi agendado: ' + erroPauta);
     btn.disabled = false; btn.textContent = 'Agendar';
@@ -10271,7 +10284,8 @@ async function sendEnviarPauta() {
     return;
   }
 
-  if (idsComunicados.size) {
+  // um teste não conta como aviso: os e-mails automáticos continuam valendo
+  if (idsComunicados.size && !teste.length) {
     try {
       const { sbUrl, sbKey } = getSbCreds();
       if (sbUrl && sbKey) {
