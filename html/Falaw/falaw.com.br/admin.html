@@ -3137,7 +3137,7 @@ Ex: 0020123-64.2024.5.04.0382 - JOÃO SILVA (Deserção)"></textarea>
       </div>
       <div class="form-field">
         <label>Conteúdo do artigo</label>
-        <div class="email-tabs">
+        <div class="email-tabs" id="post-mode-tabs">
           <button type="button" class="email-tab-btn active" id="post-mode-text-btn" onclick="setPostContentMode('text')">Texto</button>
           <button type="button" class="email-tab-btn" id="post-mode-html-btn" onclick="setPostContentMode('html')">HTML</button>
         </div>
@@ -5921,6 +5921,8 @@ function openPostModal(id) {
     document.getElementById('post-readtime').value = '';
     document.getElementById('post-status').value   = 'false';
   }
+  // A opção HTML é para artigo novo (ou que já foi criado em HTML); os demais ficam como estão
+  document.getElementById('post-mode-tabs').style.display = !!id && postContentMode !== 'html' ? 'none' : '';
   document.getElementById('post-modal').classList.add('open');
 }
 
