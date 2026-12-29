@@ -8,8 +8,6 @@ CREATE TABLE IF NOT EXISTS informativos (
   html      TEXT NOT NULL,
   criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
 );
--- Lista de e-mails de cada envio, para reaproveitar no próximo
-ALTER TABLE informativos ADD COLUMN IF NOT EXISTS destinatarios TEXT;
 
 -- A chave anon (pública) não lê nem grava: só quem entra no admin com e-mail e senha.
 CREATE OR REPLACE FUNCTION falaw_pode_ver_informativos() RETURNS boolean
