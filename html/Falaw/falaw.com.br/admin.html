@@ -4420,7 +4420,7 @@ async function loadComentariosAdmin(filter) {
   if (_cmtFilter === 'approved') endpoint += '&approved=eq.true';
 
   try {
-    const res = await fetch(endpoint, { headers: { apikey: sbKey, Authorization: 'Bearer ' + sbKey, 'Content-Type': 'application/json' } });
+    const res = await fetch(endpoint, { headers: { apikey: sbKey, Authorization: 'Bearer ' + await _sbToken(sbKey), 'Content-Type': 'application/json' } });
     if (!res.ok) throw new Error(await res.text());
     const rows = await res.json();
 
@@ -4469,7 +4469,7 @@ async function aprovarComentario(id) {
   const { sbUrl, sbKey } = getSbCreds();
   await fetch(`${sbUrl}/rest/v1/comments?id=eq.${id}`, {
     method: 'PATCH',
-    headers: { apikey: sbKey, Authorization: 'Bearer ' + sbKey, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+    headers: { apikey: sbKey, Authorization: 'Bearer ' + await _sbToken(sbKey), 'Content-Type': 'application/json', Prefer: 'return=minimal' },
     body: JSON.stringify({ approved: true })
   });
   showToast('Comentário aprovado!');
@@ -4480,7 +4480,7 @@ async function reprovarComentario(id) {
   const { sbUrl, sbKey } = getSbCreds();
   await fetch(`${sbUrl}/rest/v1/comments?id=eq.${id}`, {
     method: 'PATCH',
-    headers: { apikey: sbKey, Authorization: 'Bearer ' + sbKey, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+    headers: { apikey: sbKey, Authorization: 'Bearer ' + await _sbToken(sbKey), 'Content-Type': 'application/json', Prefer: 'return=minimal' },
     body: JSON.stringify({ approved: false })
   });
   showToast('Aprovação revogada.');
@@ -4492,7 +4492,7 @@ async function deletarComentario(id) {
   const { sbUrl, sbKey } = getSbCreds();
   await fetch(`${sbUrl}/rest/v1/comments?id=eq.${id}`, {
     method: 'DELETE',
-    headers: { apikey: sbKey, Authorization: 'Bearer ' + sbKey }
+    headers: { apikey: sbKey, Authorization: 'Bearer ' + await _sbToken(sbKey) }
   });
   showToast('Comentário excluído.');
   loadComentariosAdmin(_cmtFilter);
@@ -5329,7 +5329,7 @@ async function loadNotifBadges() {
       const since = getBadgeSince(s.name);
       const url = `${sbUrl}/rest/v1/${s.table}?select=id&created_at=gt.${encodeURIComponent(since)}${s.extra || ''}`;
       const res = await fetch(url, {
-        headers: { apikey: sbKey, Authorization: 'Bearer ' + sbKey,
+        headers: { apikey: sbKey, Authorization: 'Bearer ' + await _sbToken(sbKey),
                    'Accept': 'application/json', 'Prefer': 'count=exact', 'Range': '0-0' }
       });
       if (res.ok || res.status === 206) {
@@ -6693,6 +6693,18 @@ async function changeEscritorioPassword() {
   } catch (e) { say('Erro: ' + e.message); }
 }
 
+function _chaveSecreta(k) {
+  if (/^sb_secret_/.test(k)) return true;
+  try { return JSON.parse(atob(k.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).role === 'service_role'; }
+  catch (e) { return false; }
+}
+
+// Token do usuário logado (as regras do banco reconhecem a equipe); sem sessão, a chave pública
+async function _sbToken(key) {
+  try { const { data } = await getSB().auth.getSession(); return (data.session && data.session.access_token) || key; }
+  catch (e) { return key; }
+}
+
 function saveConfig() {
   save(KEYS.config, {
     tel:       document.getElementById('cfg-tel').value.trim(),
@@ -6715,7 +6727,12 @@ function saveConfig() {
   if (pexelsKey) localStorage.setItem('fa_pexels_key', pexelsKey); else localStorage.removeItem('fa_pexels_key');
 
   const sbUrlVal = document.getElementById('cfg-supabase-url').value.trim();
-  const sbKeyVal = document.getElementById('cfg-supabase-key').value.trim();
+  let sbKeyVal = document.getElementById('cfg-supabase-key').value.trim();
+  if (_chaveSecreta(sbKeyVal)) {
+    alert('Essa é uma chave secreta do Supabase e não pode ficar no site. Use a chave pública (sb_publishable_...). A chave não foi alterada.');
+    sbKeyVal = window.SB_KEY || '';
+    document.getElementById('cfg-supabase-key').value = sbKeyVal;
+  }
   const authEmail = document.getElementById('cfg-admin-email').value.trim();
   if (sbUrlVal) localStorage.setItem('fa_supabase_url', sbUrlVal); else localStorage.removeItem('fa_supabase_url');
   if (sbKeyVal) localStorage.setItem('fa_supabase_key', sbKeyVal); else localStorage.removeItem('fa_supabase_key');
@@ -6728,7 +6745,7 @@ function saveConfig() {
     const gasUrl2 = localStorage.getItem('fa_gas_url') || '';
     const escHashRaw = localStorage.getItem('fa_escritorio_pwd_hash') || window.SB_ESCRITORIO_PWD_HASH || '';
     const escHash = /^[0-9a-f]{64}$/.test(escHashRaw) ? escHashRaw : '';
-    const sbCfg = `/* sb-config.js — gerado pelo admin Falaw. */\nwindow.SB_URL='${escCfg(sbUrlVal)}';\nwindow.SB_KEY='${escCfg(sbKeyVal)}';\nwindow.SB_GAS_URL='${escCfg(gasUrl2)}';\nwindow.SB_ADMIN_EMAIL='${escCfg(authEmail)}';\n${escHash ? `window.SB_ESCRITORIO_PWD_HASH='${escHash}';\n` : ''}`;
+    const sbCfg = `/* sb-config.js — gerado pelo admin Falaw. */\nwindow.SB_URL='${escCfg(sbUrlVal)}';\nwindow.SB_KEY='${escCfg(sbKeyVal)}';\nwindow.SB_GAS_URL='${escCfg(gasUrl2)}';\nwindow.SB_ADMIN_EMAIL='${escCfg(authEmail)}';\ntry{var k=localStorage.getItem('fa_supabase_key');if(k&&k.indexOf('eyJ')===0)localStorage.setItem('fa_supabase_key',window.SB_KEY);}catch(e){}\n${escHash ? `window.SB_ESCRITORIO_PWD_HASH='${escHash}';\n` : ''}`;
     _ghPush('html/Falaw/falaw.com.br/sb-config.js', sbCfg, null, 'Admin: update Supabase config')
       .then(sha => { if (sha) showToast('✓ Configurações salvas e sb-config.js publicado.'); else showToast('Configurações salvas.'); });
   } else {
@@ -17441,7 +17458,7 @@ async function _callEdgeFunction(nome, opts) {
   try {
     const resp = await fetch(`${url}/functions/v1/${nome}${opts?.qs || ''}`, {
       method: opts?.method || 'GET',
-      headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
+      headers: { 'Authorization': `Bearer ${await _sbToken(key)}`, 'Content-Type': 'application/json' },
     });
     const txt = await resp.text();
     let pretty = txt;

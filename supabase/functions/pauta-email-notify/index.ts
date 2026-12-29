@@ -24,8 +24,17 @@
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
+// Chave secreta nova (SUPABASE_SECRET_KEYS); a antiga só enquanto não for desativada.
+function chaveServidor(): string {
+  try {
+    const k = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}")["default"];
+    if (k) return k;
+  } catch { /* formato inesperado: usa a antiga */ }
+  return Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+}
+
 const SB_URL    = Deno.env.get("SUPABASE_URL") ?? "";
-const SB_KEY    = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const SB_KEY    = chaveServidor();
 const GAS_URL   = Deno.env.get("GAS_EMAIL_URL") ?? "";
 const GAS_TOKEN = Deno.env.get("GAS_EMAIL_TOKEN") ?? "";
 
