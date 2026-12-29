@@ -9695,7 +9695,47 @@ function _gasUrl() {
   return (localStorage.getItem('fa_gas_url') || window.SB_GAS_URL || '').trim();
 }
 
-async function sendViaGAS(subject, html, subscribers, replyTo) {
+/* ── Anexos Excel (relatório e pauta) ── */
+const _MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+// Só colunas que podem sair por e-mail: nada de valores, comentários ou orientações internas
+function _anexoPauta(rows, nome) {
+  if (!rows.length) return [];
+  const cols = ['Data','Horário','Tipo','Modalidade','Processo','Vara','Cliente','Reclamante','Reclamada','Advogado','Preposto','Link'];
+  const linhas = rows.map(r => [(r.data_audiencia||'').split('-').reverse().join('/'), r.horario, r.tipo_audiencia, r.modalidade,
+    r.processo, r.vara, r.cliente, r.reclamante, r.reclamada, r.advogado, r.dados_preposto, r.link || r.link_video].map(v => v ?? ''));
+  const ws = XLSX.utils.aoa_to_sheet([cols, ...linhas]);
+  ws['!cols'] = cols.map(c => ({ wch: ['Data','Horário'].includes(c) ? 11 : 26 }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Pauta');
+  const slug = String(nome || 'pauta').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 60);
+  return [{ nome: `Pauta_${slug}.xlsx`, tipo: _MIME_XLSX, base64: XLSX.write(wb, { type: 'base64', bookType: 'xlsx' }) }];
+}
+
+// Anexo vai para o cliente: casamento mais estrito que o do aviso (sem "primeira palavra")
+function _rowsParaAnexo(rows, client) {
+  const nome = (client.company || client.name || '').toLowerCase().trim();
+  const aliases = new Set((client.aliases || []).map(_aliasKey).filter(Boolean));
+  return rows.filter(r => _audMatchesAliases(r, aliases) || (!!nome &&
+    ((r.cliente || '').toLowerCase().includes(nome) || (r.reclamada || '').toLowerCase().includes(nome))));
+}
+
+// Planilha do relatório; [] se não houver arquivo, erro se houver e não baixar
+async function _anexoRelatorio(rel) {
+  if (!rel) return [];
+  let dataUrl = rel.fileData;
+  if (rel.fileUrl) {
+    const res = await fetch(rel.fileUrl);
+    if (!res.ok) throw new Error('não consegui baixar a planilha (HTTP ' + res.status + ')');
+    const blob = await res.blob();
+    dataUrl = await new Promise((ok, erro) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = erro; f.readAsDataURL(blob); });
+  }
+  if (!dataUrl) return [];
+  const nome = rel.fileName || 'relatorio.xlsx';
+  return [{ nome, tipo: /\.pdf$/i.test(nome) ? 'application/pdf' : _MIME_XLSX, base64: dataUrl.split(',')[1] }];
+}
+
+async function sendViaGAS(subject, html, subscribers, replyTo, anexos) {
   const url = _gasUrl();
   if (!url) throw new Error('URL do Google Apps Script não configurada — configure em Configurações.');
   // Normaliza destinatários: aceita vírgula, ponto-e-vírgula e espaços como separadores
@@ -9708,7 +9748,7 @@ async function sendViaGAS(subject, html, subscribers, replyTo) {
   const res = await fetch(url, {
     method: 'POST',
     // sessao: o serviço de e-mail só envia para quem está logado com usuário da equipe
-    body: JSON.stringify({ subject, html, to: toList.join(','), replyTo: replyTo || 'ferrazandrade@falaw.com.br', sessao: await _sbToken('') })
+    body: JSON.stringify({ subject, html, to: toList.join(','), replyTo: replyTo || 'ferrazandrade@falaw.com.br', sessao: await _sbToken(''), ...(anexos && anexos.length ? { anexos } : {}) })
   });
   if (!res.ok) throw new Error('GAS retornou HTTP ' + res.status);
   // Só considera enviado se o GAS confirmar ok:true. Resposta não-JSON (ex.: página de login
@@ -9717,6 +9757,11 @@ async function sendViaGAS(subject, html, subscribers, replyTo) {
   if (!data) throw new Error('GAS não retornou confirmação — verifique se a implantação está como "Qualquer pessoa" e reimplante a nova versão.');
   if (data.error === 'Unauthorized') throw new Error('Envio recusado. Saia do admin e entre com o seu e-mail e senha individuais.');
   if (data.ok !== true) throw new Error('GAS: ' + (data.error || 'erro desconhecido'));
+  // script antigo ignora o anexo e responde ok: avisa uma vez
+  if (anexos && anexos.length && data.anexos !== anexos.length && !window._avisouSemAnexo) {
+    window._avisouSemAnexo = true;
+    alert('ATENÇÃO: o e-mail saiu SEM o anexo. Atualize o script de e-mail no Google (nova versão da implantação).');
+  }
   return true;
 }
 
@@ -9820,7 +9865,8 @@ function _agendaSb() {
 
 async function _agendaGravar(fila) {
   // insert em lote precisa das mesmas chaves em todos os itens
-  const linhas = fila.map(i => ({ relatorio_id: null, audiencia_ids: [], conferencia: null, ...i }));
+  const comAnexo = fila.some(i => i.anexos) ? { anexos: null } : {};
+  const linhas = fila.map(i => ({ relatorio_id: null, audiencia_ids: [], conferencia: null, ...comAnexo, ...i }));
   const { error } = await _agendaSb().from('envios_agendados').insert(linhas);
   if (error) throw new Error(error.message);
 }
@@ -9895,7 +9941,7 @@ function agendamentoReagendar(id) {
 }
 
 /* ── Aviso ao cliente logo após o upload ── */
-function _confirmEmailSend(email, company, period) {
+function _confirmEmailSend(email, company, period, anexo) {
   return new Promise(resolve => {
     let m = document.getElementById('emailConfirmModal');
     if (!m) {
@@ -9914,7 +9960,7 @@ function _confirmEmailSend(email, company, period) {
       document.body.appendChild(m);
     }
     document.getElementById('emailConfirmBody').innerHTML =
-      `Deseja notificar <strong>${escHtml(company || email)}</strong> sobre o relatório <strong>${escHtml(period)}</strong>?<br><span style="color:#888;font-size:12px;word-break:break-all">${escHtml(email)}</span>`;
+      `Deseja notificar <strong>${escHtml(company || email)}</strong> sobre o relatório <strong>${escHtml(period)}</strong>?<br><span style="color:#888;font-size:12px;word-break:break-all">${escHtml(email)}<br>${anexo ? 'Anexo: ' + escHtml(anexo) : '⚠️ SEM anexo: planilha não encontrada'}</span>`;
     m.style.display = 'flex';
     const fim = (val) => { m.style.display = 'none'; resolve(val); };
     document.getElementById('emailConfirmYes').onclick = () => fim(true);
@@ -9929,13 +9975,14 @@ async function _avisarNoUpload(clientId, periodId, periodo) {
     if (!c) return;
     const email = c.notifyEmail || c.email;
     if (!email) { showToast('Cliente sem e-mail cadastrado: nada foi enviado.'); return; }
-    if (!await _confirmEmailSend(email, c.company || c.name, periodo)) { showToast('E-mail não enviado.'); return; }
     const rel = (c.reports || []).find(r => r.dashPeriodId === periodId);
+    const anexos = await _anexoRelatorio(rel);
+    if (!await _confirmEmailSend(email, c.company || c.name, periodo, anexos[0]?.nome)) { showToast('E-mail não enviado.'); return; }
     let registro = null;
     await notifyClientDashboard({ name: c.name || c.company, company: c.company, email: c.email, notifyAddr: email, code: c.code || '' }, periodo,
       async (assunto, html, to) => {
         const item = _agendaItem('relatorio', new Date(), assunto, html, to, { relatorio_id: rel ? rel.id : null });
-        await sendViaGAS(assunto, html, to);
+        await sendViaGAS(assunto, html, to, null, anexos);
         registro = { ...item, status: 'enviado', enviado_em: new Date().toISOString() };
       });
     showToast(`✓ E-mail enviado para ${email}`);
@@ -10086,18 +10133,21 @@ async function envRelEnviar() {
 
   const btn = document.getElementById('envrel-enviar');
   btn.disabled = true; btn.textContent = quando ? 'Agendando…' : 'Enviando…';
-  const fila = [], enviados = [], falhas = [];
+  const fila = [], enviados = [], falhas = [], semAnexo = [];
   for (const l of marcados) {
     const c = l.cliente;
+    let anexos = [];
     const enviar = async (assunto, html, to) => {
       // teste: troca todos os destinatários; o [TESTE] evita marcar o cliente como já avisado
       if (teste.length) { assunto = '[TESTE] ' + assunto; to = teste; }
       const item = _agendaItem('relatorio', quando || new Date(), assunto, html, to, { relatorio_id: teste.length ? null : l.relatorioId });
-      if (quando) { fila.push(item); return; }
-      await sendViaGAS(assunto, html, to);
+      if (quando) { fila.push(anexos.length ? { ...item, anexos } : item); return; }
+      await sendViaGAS(assunto, html, to, null, anexos);
       enviados.push({ ...item, status: 'enviado', enviado_em: new Date().toISOString() });
     };
     try {
+      anexos = await _anexoRelatorio((c.reports || []).find(r => r.id === l.relatorioId));
+      if (!anexos.length) semAnexo.push(l.nome);
       await notifyClientDashboard({ name: c.name || c.company, company: c.company, email: c.email, notifyAddr: l.email, code: c.code || '' }, l.periodo, enviar);
     } catch(e) { falhas.push(`${l.nome}: ${e.message}`); }
   }
@@ -10110,6 +10160,7 @@ async function envRelEnviar() {
   }
   btn.disabled = false; btn.textContent = quando ? 'Agendar' : 'Enviar agora';
   if (falhas.length) alert('Falhas:\n\n' + falhas.join('\n'));
+  if (semAnexo.length) alert('Sem planilha anexa (arquivo não encontrado):\n\n' + semAnexo.join('\n'));
   if (quando ? fila.length : enviados.length) {
     showToast(quando ? `✓ ${fila.length} relatório(s) agendado(s) para ${quando.toLocaleString('pt-BR')}` : `✓ ${enviados.length} relatório(s) enviado(s)`);
     closeEnviarRelatoriosModal();
@@ -10263,9 +10314,10 @@ async function sendEnviarPauta() {
   // Envio agendado: os geradores montam o e-mail, mas em vez de sair ele vai para a fila.
   const fila = [];
   let dados = {}; // dados do item da fila que está sendo montado
+  let anexos = []; // planilha do destinatário que está sendo montado
   const enviar = agendarPara
-    ? async (subject, html, to) => { fila.push(_agendaItem('pauta', agendarPara, subject, html, to, dados)); }
-    : sendViaGAS;
+    ? async (subject, html, to) => { fila.push(_agendaItem('pauta', agendarPara, subject, html, to, anexos.length ? { ...dados, anexos } : dados)); }
+    : (subject, html, to) => sendViaGAS(subject, html, to, null, anexos);
   if (agendarPara && erroPauta) {
     showToast('Não foi possível ler a pauta, nada foi agendado: ' + erroPauta);
     btn.disabled = false; btn.textContent = 'Agendar';
@@ -10275,6 +10327,7 @@ async function sendEnviarPauta() {
   let ok = 0, fail = 0, pulados = 0, semAud = 0;
   for (const c of targets) {
     dados = {};
+    anexos = [];
     // Verifica se o cliente tem audiências no período
     const nomeCliente = (c.company || c.name || '').toLowerCase();
     const aliasKeys = new Set((c.aliases || []).map(_aliasKey).filter(Boolean));
@@ -10299,6 +10352,7 @@ async function sendEnviarPauta() {
     }
     try {
       dados = { audiencia_ids: audienciasCliente.map(r => String(r.id)) };
+      anexos = _anexoPauta(_rowsParaAnexo(audienciasCliente, c), c.company || c.name);
       await notifyClientPauta(c, periodoDE, periodoATE, enviar);
       audienciasCliente.forEach(r => idsComunicados.add(r.id));
       ok++;
@@ -10308,17 +10362,20 @@ async function sendEnviarPauta() {
     try {
       const conferencia = _agendaConferencia(pautaRows, periodoDE, periodoATE, c.nome || '');
       dados = { conferencia, audiencia_ids: _agendaDoCorrespondente(pautaRows, c.nome || '').map(r => String(r.id)) };
+      anexos = _anexoPauta((c.nome || '').trim() ? _agendaDoCorrespondente(pautaRows, c.nome) : [], c.nome);
       const res = await notifyCorrespondentePauta(c, pautaRows, periodoDE, periodoATE, avisarSemAud, idsComunicados, enviar);
       if (res === 'sem') semAud++; else if (res === 'pulado') pulados++; else ok++;
     } catch(e) { fail++; console.warn('pauta corr email', c.email, e.message); }
   }
   if (incluiEscritorio) {
     dados = {};
+    anexos = _anexoPauta(pautaRows, 'Escritorio');
     try { await notifyEscritorioPauta(pautaRows, periodoDE, periodoATE, enviar); ok++; } catch(e) { fail++; console.warn('pauta escritorio:', e.message); }
   }
 
   if (outros.length) {
     dados = {};
+    anexos = _anexoPauta(pautaRows, 'Completa');
     try { await notifyEscritorioPauta(pautaRows, periodoDE, periodoATE, (subject, html) => enviar(subject.replace(' — ESCRITÓRIO (VISÃO COMPLETA)', ' — VISÃO COMPLETA'), html, outros)); ok++; } catch(e) { fail++; console.warn('pauta outro e-mail:', e.message); }
   }
 

@@ -32,6 +32,7 @@ type Conferencia = { de: string | null; ate: string | null; correspondente: stri
 type Envio = {
   id: number; destinatarios: string; assunto: string; html: string;
   audiencia_ids: string[]; conferencia: Conferencia | null;
+  anexos?: { nome: string; tipo: string; base64: string }[] | null;
 };
 
 // Mesma fórmula de _agendaAssinatura no admin.html.
@@ -54,15 +55,17 @@ async function pautaMudou(sb: ReturnType<typeof createClient>, c: Conferencia): 
   return assinatura(rows) !== c.assinatura;
 }
 
-async function enviarEmail(to: string, subject: string, html: string): Promise<void> {
+// Devolve um aviso se o e-mail saiu sem os anexos (script do Google desatualizado).
+async function enviarEmail(to: string, subject: string, html: string, anexos: Envio["anexos"] = null): Promise<string | null> {
   if (!GAS_URL) throw new Error("GAS_EMAIL_URL não configurado");
   const resp = await fetch(GAS_URL, {
     method: "POST",
-    body: JSON.stringify({ to, subject, html, replyTo: REPLY_TO, token: GAS_TOKEN }),
+    body: JSON.stringify({ to, subject, html, replyTo: REPLY_TO, token: GAS_TOKEN, anexos: anexos ?? [] }),
   });
   if (!resp.ok) throw new Error(`GAS HTTP ${resp.status}`);
   const data = await resp.json().catch(() => null);
   if (data?.ok !== true) throw new Error(`GAS: ${data?.error ?? "sem confirmação de envio"}`);
+  return anexos?.length && data.anexos !== anexos.length ? "Saiu SEM o anexo: atualize o script de e-mail no Google." : null;
 }
 
 Deno.serve(async () => {
@@ -89,7 +92,7 @@ Deno.serve(async () => {
         status = "revisar";
         erro = "A pauta mudou depois do agendamento. Envie ou agende novamente.";
       } else {
-        await enviarEmail(envio.destinatarios, envio.assunto, envio.html);
+        erro = await enviarEmail(envio.destinatarios, envio.assunto, envio.html, envio.anexos);
         enviados++;
       }
     } catch (e) {

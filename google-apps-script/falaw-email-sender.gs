@@ -68,6 +68,9 @@ function doPost(e) {
     var skipped = allRecipients.length - recipients.length;
     if (skipped > 0) Logger.log('Ignorados ' + skipped + ' email(s) inválido(s).');
     if (!recipients.length) throw new Error('Nenhum destinatário válido após filtragem.');
+    var anexos = (payload.anexos || []).map(function(a) {
+      return Utilities.newBlob(Utilities.base64Decode(a.base64), a.tipo, a.nome);
+    });
     var BATCH = 50;
     var sent = 0;
     for (var i = 0; i < recipients.length; i += BATCH) {
@@ -77,7 +80,8 @@ function doPost(e) {
         htmlBody: html,
         bcc: batch.slice(1).join(','),
         replyTo: replyTo,
-        name: 'Falaw Advogados'
+        name: 'Falaw Advogados',
+        attachments: anexos
       });
       sent += batch.length;
     }
@@ -85,7 +89,7 @@ function doPost(e) {
     Logger.log('Total enviado: ' + sent + ' destinatário(s).');
 
     return ContentService
-      .createTextOutput(JSON.stringify({ ok: true }))
+      .createTextOutput(JSON.stringify({ ok: true, anexos: anexos.length }))
       .setMimeType(ContentService.MimeType.JSON);
 
   } catch (err) {
