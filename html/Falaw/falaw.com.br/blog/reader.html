@@ -203,7 +203,37 @@
     el.style.opacity = on ? '1' : '0';
   }
 
+  /* Artigo em HTML: traduz só os textos, mantendo as tags e o visual do arquivo */
+  function _buildHtmlTranslation(art) {
+    var doc = new DOMParser().parseFromString(art.content, 'text/html');
+    var walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    var nodes = [], n;
+    while ((n = walker.nextNode())) {
+      if (/^(script|style|code|pre)$/i.test(n.parentNode.nodeName) || !/[A-Za-z\u00C0-\u00FF]{2}/.test(n.nodeValue)) continue;
+      nodes.push(n);
+    }
+    var texts = [art.title || '', art.excerpt || '', art.category || '']
+      .concat(nodes.map(function(x) { return x.nodeValue.replace(/\s+/g, ' ').trim(); }));
+    var out = [], next = 0, changed = false;
+    function worker() { // poucos pedidos por vez, para o tradutor não recusar
+      if (next >= texts.length) return Promise.resolve();
+      var i = next++;
+      return _gtx(texts[i]).then(function(r) { out[i] = r; if (r !== texts[i]) changed = true; return worker(); });
+    }
+    return Promise.all([1, 2, 3, 4, 5, 6].map(worker)).then(function() {
+      if (!changed) return null; // tradutor indisponível: não guarda o original como tradução
+      nodes.forEach(function(node, k) {
+        var v = node.nodeValue; // preserva os espaços em volta (ex.: antes de um negrito)
+        node.nodeValue = v.match(/^\s*/)[0] + out[k + 3].trim() + v.match(/\s*$/)[0];
+      });
+      var full = /<(!doctype|html|head|body)[\s>]/i.test(art.content);
+      return { title: out[0], excerpt: out[1], category: out[2],
+        contentStr: full ? '<!DOCTYPE html>' + doc.documentElement.outerHTML : doc.head.innerHTML + doc.body.innerHTML };
+    });
+  }
+
   function _buildTranslation(art) {
+    if (FalawHtmlArticle.isHtml(art.content)) return _buildHtmlTranslation(art);
     var d = null;
     try { d = JSON.parse(art.content || ''); if (!d || !d.sections) d = null; } catch(e) {}
     var strings = [art.title || '', art.excerpt || '', art.category || ''];
@@ -257,6 +287,11 @@
   function _ensureTranslated(art) {
     // v2 key — busts old incomplete cache entries
     var cacheKey = 'fa_art_en_v2_' + art.id;
+    if (FalawHtmlArticle.isHtml(art.content)) {
+      var h = 0;
+      for (var i = 0; i < art.content.length; i++) h = (h * 31 + art.content.charCodeAt(i)) | 0;
+      cacheKey += '_' + h;
+    }
     try {
       var c = localStorage.getItem(cacheKey);
       if (c) {
@@ -288,8 +323,18 @@
     var title = lv(art.title, art.title_en);
     document.title = title + ' \u2014 Falaw Advogados';
     var content = lv(art.content, art.content_en);
-    // Artigo enviado em HTML: exibido como foi enviado (sem tradução automática)
-    if (FalawHtmlArticle.isHtml(content)) { renderHtml(art, content); return; }
+    // Artigo enviado em HTML: mantém o visual do arquivo; em inglês, traduz os textos
+    if (FalawHtmlArticle.isHtml(content)) {
+      renderHtml(art, content);
+      if (getLang() === 'en' && !art.content_en) {
+        _ensureTranslated(art).then(function(trans) {
+          if (!trans || !trans.contentStr || _currentArt !== art || getLang() !== 'en') return;
+          renderHtml(Object.assign({}, art, { title_en: trans.title, category_en: trans.category }), trans.contentStr);
+          document.title = trans.title + ' \u2014 Falaw Advogados';
+        });
+      }
+      return;
+    }
     // Parse the original PT structure (used as fallback)
     var dOrig = null;
     try { var parsedOrig = JSON.parse(art.content || ''); if (parsedOrig && parsedOrig.sections) dOrig = parsedOrig; } catch(e) {}
@@ -328,7 +373,7 @@
     box.innerHTML = /<h1[\s>]/i.test(content) ? '' :
       '<header class="article-header"><div class="article-kicker">' + esc(lv(art.category, art.category_en)) + '</div>'
       + '<h1>' + esc(lv(art.title, art.title_en)) + '</h1>'
-      + '<div class="article-meta"><span>' + esc(art.date || '') + '</span></div></header>';
+      + '<div class="article-meta"><span>' + esc(translateDate(art.date || '', getLang())) + '</span></div></header>';
     var wrap = document.createElement('div');
     wrap.style.cssText = 'max-width:840px;margin:0 auto;padding:24px 24px 40px;';
     wrap.appendChild(frame);
