@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS informativos (
   html      TEXT NOT NULL,
   criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Lista de e-mails de cada envio, para reaproveitar no próximo
+ALTER TABLE informativos ADD COLUMN IF NOT EXISTS destinatarios TEXT;
 
 -- A chave anon (pública) não lê nem grava: só quem entra no admin com e-mail e senha.
 CREATE OR REPLACE FUNCTION falaw_pode_ver_informativos() RETURNS boolean
@@ -24,3 +26,6 @@ GRANT SELECT, INSERT, DELETE ON informativos TO authenticated;
 DROP POLICY IF EXISTS "equipe falaw" ON informativos;
 CREATE POLICY "equipe falaw" ON informativos FOR ALL TO authenticated
   USING (falaw_pode_ver_informativos()) WITH CHECK (falaw_pode_ver_informativos());
+
+-- Destinatários de cada envio, para reaproveitar a lista no próximo.
+ALTER TABLE informativos ADD COLUMN IF NOT EXISTS destinatarios TEXT;
