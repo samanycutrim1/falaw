@@ -22,8 +22,17 @@
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
+// Chave secreta nova (SUPABASE_SECRET_KEYS); a antiga só enquanto não for desativada.
+function chaveServidor(): string {
+  try {
+    const k = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}")["default"];
+    if (k) return k;
+  } catch { /* formato inesperado: usa a antiga */ }
+  return Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+}
+
 const SUPABASE_URL         = Deno.env.get("SUPABASE_URL") ?? "";
-const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const SUPABASE_SERVICE_KEY = chaveServidor();
 const CALLMEBOT_URL        = "https://api.callmebot.com/whatsapp.php";
 const CALLMEBOT_DELAY_MS   = 2000; // 2s entre envios (CallMeBot free: ok até ~30 msg/min)
 const MAX_EXEC_MS          = 120_000; // para antes de 150s (limite Supabase free)

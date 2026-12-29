@@ -1,5 +1,14 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
+// Chave secreta nova (SUPABASE_SECRET_KEYS); a antiga só enquanto não for desativada.
+function chaveServidor(): string {
+  try {
+    const k = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}")["default"];
+    if (k) return k;
+  } catch { /* formato inesperado: usa a antiga */ }
+  return Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+}
+
 const PROJURIS_BASE      = (Deno.env.get("PROJURIS_BASE_URL") ?? "https://service.projurisadv.com.br").replace(/\/$/, "");
 const PROJURIS_API_URL   = (Deno.env.get("PROJURIS_API_URL")  ?? "").replace(/\/$/, ""); // URL do endpoint /audiencias (Python script)
 const PROJURIS_TOKEN_URL = Deno.env.get("PROJURIS_TOKEN_URL") ?? "https://login.projurisadv.com.br/realms/projurisadv-realm/protocol/openid-connect/token";
@@ -8,7 +17,7 @@ const PROJURIS_SECRET    = Deno.env.get("PROJURIS_CLIENT_SECRET") ?? "";
 const PROJURIS_USERNAME  = Deno.env.get("PROJURIS_USERNAME") ?? "";
 const PROJURIS_PASSWORD  = Deno.env.get("PROJURIS_PASSWORD") ?? "";
 const SUPABASE_URL         = Deno.env.get("SUPABASE_URL") ?? "";
-const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const SUPABASE_SERVICE_KEY = chaveServidor();
 const DIAS_BUSCA           = parseInt(Deno.env.get("DIAS_PAUTA") ?? "365", 10);
 const DIAS_PASSADO         = parseInt(Deno.env.get("DIAS_PASSADO") ?? "180", 10); // quantos dias no passado incluir na busca
 const AUDIENCIA_TIPO_CODIGO = 6125449; // código real do tipo "Audiência" no Projuris ADV

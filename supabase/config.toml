@@ -14,3 +14,7 @@ verify_jwt = false
 [functions.pauta-email-notify]
 # Disparado após projuris-sync (pg_cron) e manualmente
 verify_jwt = false
+
+[functions.envios-agendados]
+# Chamada pelo pg_cron com chave que não é JWT; só envia o que já está na hora
+verify_jwt = false

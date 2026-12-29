@@ -652,7 +652,7 @@ document.getElementById('careersForm').addEventListener('submit', async function
       const ext = file.name.split('.').pop().toLowerCase();
       const ct = ext === 'pdf' ? 'application/pdf' : 'application/octet-stream';
       const path = id + '_' + file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const { error: upErr } = await sb.storage.from('curriculos').upload(path, arr, { contentType: ct, upsert: true });
+      const { error: upErr } = await sb.storage.from('curriculos').upload(path, arr, { contentType: ct, upsert: false });
       if (!upErr) cvUrl = sb.storage.from('curriculos').getPublicUrl(path).data.publicUrl;
 
       const { error: insErr } = await sb.from('curriculos').insert({
