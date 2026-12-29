@@ -9894,6 +9894,59 @@ function agendamentoReagendar(id) {
   _agendaAlterar(id, { enviar_em: quando.toISOString() }, '✓ Data do envio alterada.');
 }
 
+/* ── Aviso ao cliente logo após o upload ── */
+function _confirmEmailSend(email, company, period) {
+  return new Promise(resolve => {
+    let m = document.getElementById('emailConfirmModal');
+    if (!m) {
+      m = document.createElement('div');
+      m.id = 'emailConfirmModal';
+      m.style.cssText = 'display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.45);align-items:center;justify-content:center;';
+      m.innerHTML = `
+        <div style="background:#fff;border-radius:12px;padding:32px 28px;max-width:420px;width:90%;box-shadow:0 8px 32px rgba(0,0,0,.18);font-family:IBM Plex Mono,monospace;">
+          <div style="font-size:22px;margin-bottom:6px;color:#111">✉ Enviar e-mail?</div>
+          <div id="emailConfirmBody" style="color:#444;font-size:13px;line-height:1.6;margin-bottom:20px;"></div>
+          <div style="display:flex;gap:10px;justify-content:flex-end;">
+            <button id="emailConfirmNo"  style="padding:8px 20px;border:1px solid #ccc;border-radius:6px;background:#f5f5f5;color:#111;cursor:pointer;font-size:13px;">Não enviar</button>
+            <button id="emailConfirmYes" style="padding:8px 20px;border:none;border-radius:6px;background:#7B1A2E;color:#fff;cursor:pointer;font-size:13px;font-weight:600;">Enviar agora</button>
+          </div>
+        </div>`;
+      document.body.appendChild(m);
+    }
+    document.getElementById('emailConfirmBody').innerHTML =
+      `Deseja notificar <strong>${escHtml(company || email)}</strong> sobre o relatório <strong>${escHtml(period)}</strong>?<br><span style="color:#888;font-size:12px;word-break:break-all">${escHtml(email)}</span>`;
+    m.style.display = 'flex';
+    const fim = (val) => { m.style.display = 'none'; resolve(val); };
+    document.getElementById('emailConfirmYes').onclick = () => fim(true);
+    document.getElementById('emailConfirmNo').onclick  = () => fim(false);
+    m.onclick = (e) => { if (e.target === m) fim(false); };
+  });
+}
+
+async function _avisarNoUpload(clientId, periodId, periodo) {
+  try {
+    const c = getClients().find(x => x.id === clientId);
+    if (!c) return;
+    const email = c.notifyEmail || c.email;
+    if (!email) { showToast('Cliente sem e-mail cadastrado: nada foi enviado.'); return; }
+    if (!await _confirmEmailSend(email, c.company || c.name, periodo)) { showToast('E-mail não enviado.'); return; }
+    const rel = (c.reports || []).find(r => r.dashPeriodId === periodId);
+    let registro = null;
+    await notifyClientDashboard({ name: c.name || c.company, company: c.company, email: c.email, notifyAddr: email, code: c.code || '' }, periodo,
+      async (assunto, html, to) => {
+        const item = _agendaItem('relatorio', new Date(), assunto, html, to, { relatorio_id: rel ? rel.id : null });
+        await sendViaGAS(assunto, html, to);
+        registro = { ...item, status: 'enviado', enviado_em: new Date().toISOString() };
+      });
+    showToast(`✓ E-mail enviado para ${email}`);
+    // histórico: marca "Enviado" em "Enviar relatórios"; se falhar, o e-mail já saiu
+    if (registro) try { await _agendaGravar([registro]); } catch(e) { console.warn('histórico de envio:', e.message); }
+  } catch(e) {
+    console.warn('notify:', e);
+    alert('O e-mail NÃO foi enviado: ' + (e && e.message || e));
+  }
+}
+
 /* ── Envio de relatórios em lote (mês + clientes) ── */
 let _envRelRecente = null;       // chave do mês do último upload
 
@@ -12084,14 +12137,17 @@ async function cliDashSaveExcel() {
       showToast('⚠️ Falhou registrar o relatório para download do cliente: ' + (re && re.message || re));
     }
 
-    // O e-mail não sai no upload: é enviado em lote pelo botão "Enviar relatórios"
+    // Pergunta se avisa este cliente agora; o lote/agendado continua em "Enviar relatórios"
     _envRelRecente = null;
+    let periodo = '';
     try {
       const { data: ps } = await cliDashApi(`/api/client-dash/${encodeURIComponent(_cliDashClientId)}/periods`);
       const per = (ps || []).find(p => p.id === periodId);
-      if (per) _envRelRecente = String(per.label || per.month_year || per.id).trim().toUpperCase();
+      if (per) periodo = String(per.label || per.month_year || per.id).trim();
+      if (periodo) _envRelRecente = periodo.toUpperCase();
     } catch(_) { /* o modal abre no mês mais recente */ }
-    setStatus(`✓ Concluído! ${cliKpiRows.length} KPIs computados e salvos a partir de "${filename}". Quando terminar os uploads, clique em "Enviar relatórios".`);
+    setStatus(`✓ Concluído! ${cliKpiRows.length} KPIs computados e salvos a partir de "${filename}".`);
+    await _avisarNoUpload(_cliDashClientId, periodId, periodo);
   } catch(e) {
     setStatus('Erro: ' + e.message);
     console.error(e);
