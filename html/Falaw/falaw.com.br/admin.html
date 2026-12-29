@@ -9917,6 +9917,7 @@ async function openEnviarRelatoriosModal() {
   const sel = document.getElementById('envrel-mes');
   const lista = document.getElementById('envrel-clientes');
   document.getElementById('envrel-agendar-em').value = '';
+  document.getElementById('envrel-teste').value = '';
   document.getElementById('envrel-enviar').textContent = 'Enviar agora';
   sel.innerHTML = ''; _envRelLinhas = [];
   lista.innerHTML = '<div style="padding:12px;font-size:12px">Carregando…</div>';
@@ -10018,7 +10019,12 @@ async function envRelEnviar() {
   if (!_gasUrl()) { showToast('URL do Google Apps Script não configurada em Configurações.'); return; }
   let quando = null;
   try { quando = _agendaLerData('envrel-agendar-em'); } catch(e) { showToast(e.message); return; }
-  if (!quando && !confirm(`Enviar agora o relatório para ${marcados.length} cliente(s)?\n\n` + marcados.map(l => l.nome).join('\n'))) return;
+  const teste = document.getElementById('envrel-teste').value.split(/[,;\s]+/).filter(Boolean);
+  if (teste.some(e => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))) { showToast('Confira o e-mail digitado.'); return; }
+  const aviso = teste.length
+    ? `Enviar agora um TESTE de ${marcados.length} relatório(s), somente para ${teste.join(', ')}?`
+    : `Enviar agora o relatório para ${marcados.length} cliente(s)?\n\n` + marcados.map(l => l.nome).join('\n');
+  if (!quando && !confirm(aviso)) return;
 
   const btn = document.getElementById('envrel-enviar');
   btn.disabled = true; btn.textContent = quando ? 'Agendando…' : 'Enviando…';
@@ -10026,7 +10032,9 @@ async function envRelEnviar() {
   for (const l of marcados) {
     const c = l.cliente;
     const enviar = async (assunto, html, to) => {
-      const item = _agendaItem('relatorio', quando || new Date(), assunto, html, to, { relatorio_id: l.relatorioId });
+      // teste: troca todos os destinatários; o [TESTE] evita marcar o cliente como já avisado
+      if (teste.length) { assunto = '[TESTE] ' + assunto; to = teste; }
+      const item = _agendaItem('relatorio', quando || new Date(), assunto, html, to, { relatorio_id: teste.length ? null : l.relatorioId });
       if (quando) { fila.push(item); return; }
       await sendViaGAS(assunto, html, to);
       enviados.push({ ...item, status: 'enviado', enviado_em: new Date().toISOString() });
@@ -19020,6 +19028,11 @@ async function pjeSyncStart() {
           <button type="button" class="btn btn-ghost btn-sm" onclick="envRelMarcar(false)">Desmarcar todos</button>
         </div>
         <div id="envrel-clientes" style="max-height:260px;overflow-y:auto;border:1px solid var(--c-divider);border-radius:4px"></div>
+        <div class="form-field" style="margin:14px 0 0">
+          <label for="envrel-teste">✉️ Enviar só para outro e-mail (opcional)</label>
+          <input id="envrel-teste" type="text" placeholder="seu.nome@falaw.com.br" />
+          <small style="color:var(--c-muted)">Para teste: se preencher, vai somente para este e-mail (o cliente não recebe), com [TESTE] no assunto. Separe vários por vírgula.</small>
+        </div>
         <div class="form-field" style="margin:14px 0 0">
           <label for="envrel-agendar-em">🕒 Agendar envio para (opcional)</label>
           <input id="envrel-agendar-em" type="datetime-local" oninput="document.getElementById('envrel-enviar').textContent = this.value ? 'Agendar' : 'Enviar agora'" />
