@@ -9,14 +9,34 @@
  *   Admin Falaw → Configurações → Google Apps Script — URL de envio de e-mail
  */
 
-// Token opcional para evitar uso indevido (coloque qualquer string secreta)
-var SECRET_TOKEN = '';
+// Quem pode enviar: a equipe logada no admin, ou as funções do Supabase com a senha
+// interna. A senha NÃO fica no código: cadastre em Configurações do projeto →
+// Propriedades do script → GAS_TOKEN (o mesmo valor do secret GAS_EMAIL_TOKEN no Supabase).
+var SUPABASE_URL = 'https://yleofidqkimeanpuothv.supabase.co';
+var SUPABASE_KEY = 'sb_publishable_Lz028EaqbPI-84U8wRLJhQ_zKHb9tKD'; // chave pública
+
+function autorizado_(payload) {
+  var senha = PropertiesService.getScriptProperties().getProperty('GAS_TOKEN');
+  if (senha && payload.token === senha) return true;
+  if (!payload.sessao) return false;
+  var r = UrlFetchApp.fetch(SUPABASE_URL + '/rest/v1/rpc/falaw_pode_ver_informativos', {
+    method: 'post',
+    contentType: 'application/json',
+    payload: '{}',
+    headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + payload.sessao },
+    muteHttpExceptions: true
+  });
+  return r.getResponseCode() === 200 && r.getContentText().trim() === 'true';
+}
+
+// Rode uma vez no editor para autorizar a consulta ao Supabase (não envia e-mail).
+function autorizarAcesso() {
+  Logger.log(autorizado_({ sessao: 'teste' }) ? 'ERRO: aceitou sessão falsa' : 'OK');
+}
 
 function doPost(e) {
   try {
     if (!e) throw new Error('Evento (e) indefinido — não execute doPost diretamente; use testDoPost.');
-    Logger.log('doPost chamado. postData: ' + JSON.stringify(e.postData));
-
     if (!e.postData || !e.postData.contents) {
       throw new Error('postData vazio ou ausente. type: ' + (e.postData ? e.postData.type : 'null'));
     }
@@ -25,13 +45,10 @@ function doPost(e) {
     Logger.log('payload.to: ' + payload.to);
     Logger.log('payload.subject: ' + payload.subject);
 
-    // Validação de token (se configurado)
-    if (SECRET_TOKEN && SECRET_TOKEN !== 'TROQUE_ESTE_TOKEN') {
-      if (payload.token !== SECRET_TOKEN) {
-        return ContentService
-          .createTextOutput(JSON.stringify({ ok: false, error: 'Unauthorized' }))
-          .setMimeType(ContentService.MimeType.JSON);
-      }
+    if (!autorizado_(payload)) {
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: false, error: 'Unauthorized' }))
+        .setMimeType(ContentService.MimeType.JSON);
     }
 
     var subject = payload.subject || '(sem assunto)';
@@ -83,6 +100,7 @@ function testDoPost() {
   var mockEvent = {
     postData: {
       contents: JSON.stringify({
+        token: PropertiesService.getScriptProperties().getProperty('GAS_TOKEN'),
         subject: 'Teste GAS Falaw',
         html: '<p>Teste de envio via doPost simulado.</p>',
         to: 'ferrazandrade@falaw.com.br',
