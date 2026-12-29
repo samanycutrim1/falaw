@@ -5265,7 +5265,7 @@ function switchTab(name) {
   if (name === 'ifood')         { loadIfoodAdmin(); }
   if (name === 'cli-dash')      { loadPortalFromSupabase().then(cliDashTabInit); }
   if (name === 'comentarios')   { clearBadge('comentarios'); loadComentariosAdmin('all'); }
-  if (name === 'informativos')  { infRenderHistorico(); }
+  if (name === 'informativos')  { infSincronizarHistorico(); }
   if (name === 'calendario')    {
     renderCalendario();
     _renderSugestoes();
@@ -9545,27 +9545,72 @@ async function enviarInformativo() {
   }
 }
 
+/* Histórico: tabela `informativos` no Supabase (igual em todos os computadores).
+   O navegador guarda uma cópia, usada quando a nuvem não responde; itens com
+   nuvem:false ainda não subiram. */
+let _infHist = null;
+let _infSoLocal = false;
+
+function _infLer() {
+  if (!_infHist) {
+    try { _infHist = JSON.parse(localStorage.getItem(INF_STORE_KEY) || '[]'); } catch(e) { _infHist = []; }
+  }
+  return _infHist;
+}
+
+function _infGuardar(hist) {
+  _infHist = hist;
+  try { localStorage.setItem(INF_STORE_KEY, JSON.stringify(hist)); }
+  catch(e) { console.warn('histórico de informativos: navegador sem espaço', e.message); }
+}
+
+function _infAviso() {
+  return _infSoLocal ? '<div style="font-size:12px;color:#b45309;margin-bottom:8px">⚠ Sem acesso à nuvem: o que aparece aqui está só neste computador. Saia e entre de novo com e-mail e senha.</div>' : '';
+}
+
+async function infSincronizarHistorico() {
+  infRenderHistorico();
+  const sb = getSB();
+  if (!sb) return;
+  try {
+    const pendentes = _infLer().filter(h => !h.nuvem);
+    for (const h of pendentes) {
+      const { error } = await sb.from('informativos')
+        .upsert({ id: h.id, titulo: h.titulo, html: h.html, criado_em: h.data }, { onConflict: 'id', ignoreDuplicates: true });
+      if (error) throw error;
+      h.nuvem = true;
+    }
+    const { data, error } = await sb.from('informativos').select('*').order('criado_em', { ascending: false }).limit(100);
+    if (error) throw error;
+    _infSoLocal = false;
+    const naNuvem = data.map(r => ({ id: r.id, titulo: r.titulo, html: r.html, data: r.criado_em, nuvem: true }));
+    // salvos enquanto a consulta rodava não podem sumir
+    const novos = _infLer().filter(h => !h.nuvem && !naNuvem.some(n => n.id === h.id));
+    _infGuardar([...novos, ...naNuvem]);
+  } catch(e) {
+    console.warn('histórico de informativos:', e.message);
+    _infSoLocal = true;
+  }
+  infRenderHistorico();
+}
+
 function infSalvarAtual(silencioso) {
   if (!_infCurrentHTML) return;
   const subject = document.getElementById('inf-email-subject').value.trim() || 'Informativo sem título';
-  const hist = JSON.parse(localStorage.getItem(INF_STORE_KEY) || '[]');
-  hist.unshift({ id: Date.now().toString(), titulo: subject, html: _infCurrentHTML, data: new Date().toISOString() });
-  // Mantém no máximo 30 entradas
-  if (hist.length > 30) hist.length = 30;
-  localStorage.setItem(INF_STORE_KEY, JSON.stringify(hist));
-  infRenderHistorico();
+  _infGuardar([{ id: Date.now().toString(), titulo: subject, html: _infCurrentHTML, data: new Date().toISOString(), nuvem: false }, ..._infLer()]);
   if (!silencioso) showToast('✓ Informativo salvo no histórico.');
+  infSincronizarHistorico();
 }
 
 function infRenderHistorico() {
-  const hist = JSON.parse(localStorage.getItem(INF_STORE_KEY) || '[]');
+  const hist = _infLer();
   const el   = document.getElementById('inf-historico-list');
   if (!el) return;
   if (!hist.length) {
-    el.innerHTML = '<div style="font-size:12px;color:var(--c-muted)">Nenhum informativo salvo ainda.</div>';
+    el.innerHTML = _infAviso() + '<div style="font-size:12px;color:var(--c-muted)">Nenhum informativo salvo ainda.</div>';
     return;
   }
-  el.innerHTML = hist.map(h => {
+  el.innerHTML = _infAviso() + hist.map(h => {
     const d = new Date(h.data).toLocaleDateString('pt-BR', { day:'2-digit', month:'short', year:'numeric' });
     return `<div style="display:flex;align-items:center;gap:12px;padding:10px 14px;border:1px solid #e8eaf0;border-radius:4px;margin-bottom:6px;background:#fff">
       <div style="flex:1;min-width:0">
@@ -9581,7 +9626,7 @@ function infRenderHistorico() {
 }
 
 function infCarregarHistorico(id) {
-  const hist = JSON.parse(localStorage.getItem(INF_STORE_KEY) || '[]');
+  const hist = _infLer();
   const h = hist.find(x => x.id === id);
   if (!h) return;
   _infCurrentHTML = h.html;
@@ -9591,10 +9636,14 @@ function infCarregarHistorico(id) {
   document.getElementById('inf-result-area').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-function infExcluirHistorico(id) {
-  if (!confirm('Excluir este informativo do histórico?')) return;
-  const hist = JSON.parse(localStorage.getItem(INF_STORE_KEY) || '[]').filter(x => x.id !== id);
-  localStorage.setItem(INF_STORE_KEY, JSON.stringify(hist));
+async function infExcluirHistorico(id) {
+  if (!confirm('Excluir este informativo do histórico? Ele some para todos os computadores.')) return;
+  const item = _infLer().find(x => x.id === id);
+  if (item && item.nuvem) {
+    const { data, error } = await getSB().from('informativos').delete().eq('id', id).select('id');
+    if (error || !data.length) { showToast('⚠ Não foi possível excluir. Saia, entre de novo e tente outra vez.'); return; }
+  }
+  _infGuardar(_infLer().filter(x => x.id !== id));
   infRenderHistorico();
 }
 
