@@ -1994,7 +1994,7 @@
                 <input type="checkbox" id="pauta-dest-escritorio" style="width:15px;height:15px;accent-color:#0D2B5E" />
                 🏢 Escritório (pauta completa)
               </label>
-              <p style="font-size:11px;color:#6366f1;margin:6px 0 0 25px">Envia para <strong>fa---geral@falaw.com.br</strong> com todas as audiências de todos os clientes.</p>
+              <p style="font-size:11px;color:#6366f1;margin:6px 0 0 25px">Envia para <strong>contencioso@falaw.com.br</strong> e <strong>controladoria@falaw.com.br</strong> com todas as audiências de todos os clientes.</p>
             </div>
 
             <!-- Clientes -->
@@ -10486,7 +10486,7 @@ async function notifyEscritorioPauta(pautaRows, periodoDE, periodoATE, enviar = 
 </td></tr>
 </table>
 </body></html>`;
-  await enviar(subject, html, ['fa---geral@falaw.com.br']);
+  await enviar(subject, html, ['contencioso@falaw.com.br', 'controladoria@falaw.com.br']);
 }
 
 async function notifyClientPauta(client, periodoDE, periodoATE, enviar = sendViaGAS) {
