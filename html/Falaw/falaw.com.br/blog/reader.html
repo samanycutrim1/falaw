@@ -11,6 +11,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
   <script src="../sb-config.js"></script>
   <script src="articles-data.js"></script>
+  <script src="html-article.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/ScrollTrigger.min.js" defer></script>
   <script src="../falaw-main.js" defer></script>
@@ -287,6 +288,8 @@
     var title = lv(art.title, art.title_en);
     document.title = title + ' \u2014 Falaw Advogados';
     var content = lv(art.content, art.content_en);
+    // Artigo enviado em HTML: exibido como foi enviado (sem tradução automática)
+    if (FalawHtmlArticle.isHtml(content)) { renderHtml(art, content); return; }
     // Parse the original PT structure (used as fallback)
     var dOrig = null;
     try { var parsedOrig = JSON.parse(art.content || ''); if (parsedOrig && parsedOrig.sections) dOrig = parsedOrig; } catch(e) {}
@@ -315,6 +318,23 @@
         if (dOrig) { renderStructured(transArt, dOrig); } else { renderLegacy(transArt); }
       });
     }
+  }
+
+  function renderHtml(art, content) {
+    var box = document.getElementById('article-content');
+    var frame = FalawHtmlArticle.createFrame(content, lv(art.title, art.title_en));
+    FalawHtmlArticle.autoHeight(frame);
+    // Trecho solto ou documento sem <h1> próprio ganha o cabeçalho do blog
+    box.innerHTML = /<h1[\s>]/i.test(content) ? '' :
+      '<header class="article-header"><div class="article-kicker">' + esc(lv(art.category, art.category_en)) + '</div>'
+      + '<h1>' + esc(lv(art.title, art.title_en)) + '</h1>'
+      + '<div class="article-meta"><span>' + esc(art.date || '') + '</span></div></header>';
+    var wrap = document.createElement('div');
+    wrap.style.cssText = 'max-width:840px;margin:0 auto;padding:24px 24px 40px;';
+    wrap.appendChild(frame);
+    box.appendChild(wrap);
+    document.getElementById('article-footer').hidden = false;
+    initComments(art.id);
   }
 
   var articles = (typeof FALAW_ARTICLES !== 'undefined') ? FALAW_ARTICLES : [];

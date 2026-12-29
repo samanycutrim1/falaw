@@ -14,6 +14,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <script src="./sb-config.js"></script>
+  <script src="./blog/html-article.js"></script>
   <script>(function(){try{var t=localStorage.getItem('falaw_theme');if(!t&&localStorage.getItem('falaw_dark_mode')==='1')t='escuro';t=t||'claro';if(t==='auto')t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'escuro':'claro';if(t!=='claro')document.documentElement.classList.add('tema-'+t);}catch(e){}})();</script>
   <style>
     /* ── Temas (Claro / Escuro / Escuro suave / Sépia / Automático) ──
@@ -3136,7 +3137,20 @@ Ex: 0020123-64.2024.5.04.0382 - JOÃO SILVA (Deserção)"></textarea>
       </div>
       <div class="form-field">
         <label>Conteúdo do artigo</label>
+        <div class="email-tabs">
+          <button type="button" class="email-tab-btn active" id="post-mode-text-btn" onclick="setPostContentMode('text')">Texto</button>
+          <button type="button" class="email-tab-btn" id="post-mode-html-btn" onclick="setPostContentMode('html')">HTML</button>
+        </div>
+        <div id="post-html-tools" hidden>
+          <div class="photo-upload-wrap" style="margin-bottom:8px;">
+            <label for="post-html-file" class="btn btn-ghost photo-upload-btn">Enviar arquivo .html</label>
+            <input type="file" id="post-html-file" accept=".html,.htm,text/html" class="file-input-hidden" />
+            <span class="photo-upload-name" id="post-html-name">Nenhum arquivo</span>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="previewPostHtml()">Pré-visualizar</button>
+          </div>
+        </div>
         <textarea id="post-content" rows="12" placeholder="Escreva o conteúdo completo do artigo aqui…"></textarea>
+        <div id="post-html-preview" style="margin-top:8px;border:1px solid var(--c-divider);" hidden></div>
       </div>
       <div class="form-field">
         <label>Foto de capa</label>
@@ -5890,6 +5904,7 @@ function openPostModal(id) {
       document.getElementById('post-category').value  = art.category;
       document.getElementById('post-excerpt').value   = art.excerpt;
       document.getElementById('post-content').value   = art.content || '';
+      setPostContentMode(FalawHtmlArticle.isHtml(art.content) ? 'html' : 'text');
       setPostPhotoPreview(art.photo || '');
       document.getElementById('post-date').value      = art.date || '';
       document.getElementById('post-readtime').value  = art.readTime || '';
@@ -5900,6 +5915,7 @@ function openPostModal(id) {
     document.getElementById('post-title').value    = '';
     document.getElementById('post-excerpt').value  = '';
     document.getElementById('post-content').value  = '';
+    setPostContentMode('text');
     removePostPhoto();
     document.getElementById('post-date').value     = '';
     document.getElementById('post-readtime').value = '';
@@ -5914,6 +5930,57 @@ function closePostModal() {
 
 function editPost(id) { openPostModal(id); }
 
+/* ── Conteúdo em HTML ── */
+const POST_HTML_MAX_BYTES = 500 * 1024; // articles-data.js não pode crescer demais
+let postContentMode = 'text';
+
+function setPostContentMode(mode) {
+  postContentMode = mode;
+  const html = mode === 'html';
+  document.getElementById('post-mode-text-btn').classList.toggle('active', !html);
+  document.getElementById('post-mode-html-btn').classList.toggle('active', html);
+  document.getElementById('post-html-tools').hidden = !html;
+  document.getElementById('post-html-preview').hidden = true;
+  document.getElementById('post-html-file').value = '';
+  document.getElementById('post-html-name').textContent = 'Nenhum arquivo';
+  document.getElementById('post-content').placeholder = html
+    ? 'Cole aqui o código HTML do artigo ou envie um arquivo .html…'
+    : 'Escreva o conteúdo completo do artigo aqui…';
+}
+
+function previewPostHtml() {
+  const content = document.getElementById('post-content').value.trim();
+  const box = document.getElementById('post-html-preview');
+  if (!content) { showToast('Nenhum HTML para pré-visualizar.'); return; }
+  const frame = FalawHtmlArticle.createFrame(content, 'Pré-visualização do artigo');
+  frame.style.height = '420px';
+  box.replaceChildren(frame);
+  box.hidden = false;
+}
+
+// Aceita UTF-8 e, como alternativa, a codificação antiga do Word/Windows.
+async function readHtmlFile(file) {
+  const buf = await file.arrayBuffer();
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+  catch (e) { return new TextDecoder('windows-1252').decode(buf); }
+}
+
+document.getElementById('post-html-file').addEventListener('change', async function() {
+  const file = this.files[0];
+  if (!file) return;
+  const html = (await readHtmlFile(file)).trim();
+  document.getElementById('post-content').value = html;
+  document.getElementById('post-html-name').textContent = file.name;
+
+  // Preenche título e resumo a partir do HTML, sem sobrescrever o que já foi digitado
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const title = document.getElementById('post-title');
+  const excerpt = document.getElementById('post-excerpt');
+  if (!title.value.trim()) title.value = (doc.querySelector('h1')?.textContent || doc.title || '').replace(/\s+/g, ' ').trim();
+  if (!excerpt.value.trim()) excerpt.value = (doc.querySelector('meta[name="description"]')?.content || '').trim();
+  previewPostHtml();
+});
+
 async function savePost() {
   const title     = document.getElementById('post-title').value.trim();
   const category  = document.getElementById('post-category').value;
@@ -5926,10 +5993,17 @@ async function savePost() {
 
   if (!title) { alert('Por favor, preencha o título.'); return; }
 
+  const isHtml = postContentMode === 'html' && content !== '';
+  if (isHtml && !FalawHtmlArticle.isHtml(content)) { alert('O conteúdo não parece ser HTML (deve começar com "<"). Use a opção "Texto".'); return; }
+  if (isHtml && new Blob([content]).size > POST_HTML_MAX_BYTES) {
+    alert('O HTML passa de 500 KB. Em geral isso é imagem embutida (base64): troque por links de imagem e envie novamente.'); return;
+  }
+
   const snapshot = ALL_ARTICLES.slice(); // backup para reverter se falhar
   const id  = editingPostId || (title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'') + '-' + Date.now().toString(36));
   const existing = editingPostId ? ALL_ARTICLES.find(a => a.id === editingPostId) : null;
-  const url = (existing && existing.url) || ('blog/reader.html?id=' + encodeURIComponent(id));
+  // HTML é exibido pelo reader.html, inclusive se o artigo antes apontava para uma página fixa
+  const url = (!isHtml && existing && existing.url) || ('blog/reader.html?id=' + encodeURIComponent(id));
 
   if (editingPostId) {
     const idx = ALL_ARTICLES.findIndex(a => a.id === editingPostId);
