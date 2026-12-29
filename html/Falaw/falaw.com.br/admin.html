@@ -2013,9 +2013,9 @@
             </div>
 
             <div class="form-field" style="margin:14px 0 0">
-              <label for="pauta-teste">✉️ Enviar só para outro e-mail (opcional)</label>
-              <input id="pauta-teste" type="text" placeholder="seu.nome@falaw.com.br" />
-              <small style="color:var(--c-muted)">Para teste: se preencher, vai somente para este e-mail (os selecionados não recebem), com [TESTE] no assunto. Sem ninguém marcado, vai a pauta completa. Separe vários por vírgula.</small>
+              <label for="pauta-outro">✉️ Enviar também para outro e-mail (opcional)</label>
+              <input id="pauta-outro" type="text" placeholder="nome@falaw.com.br" />
+              <small style="color:var(--c-muted)">Recebe o e-mail da pauta completa (o mesmo do Escritório), com ou sem outros marcados. Separe vários por vírgula.</small>
             </div>
             <div class="form-field" style="margin:14px 0 0">
               <label for="pauta-agendar-em">🕒 Agendar envio para (opcional)</label>
@@ -10071,7 +10071,7 @@ async function openEnviarPautaModal() {
   document.getElementById('enviarPautaModal').style.display = 'flex';
   document.getElementById('pauta-dest-escritorio').checked = false;
   document.getElementById('pauta-agendar-em').value = '';
-  document.getElementById('pauta-teste').value = '';
+  document.getElementById('pauta-outro').value = '';
   document.getElementById('btn-enviar-pauta-send').textContent = 'Enviar';
   const listEl = document.getElementById('pauta-dest-clientes');
   const corrEl = document.getElementById('pauta-dest-corrs');
@@ -10166,17 +10166,14 @@ async function sendEnviarPauta() {
     const c = _pautaDestCorrespondentes[+cb.dataset.idx];
     if (c) corrTargets.push(c);
   });
-  let incluiEscritorio = document.getElementById('pauta-dest-escritorio').checked;
+  const incluiEscritorio = document.getElementById('pauta-dest-escritorio').checked;
 
   let agendarPara = null;
   try { agendarPara = _agendaLerData('pauta-agendar-em'); } catch(e) { showToast(e.message); return; }
 
-  const teste = document.getElementById('pauta-teste').value.split(/[,;\s]+/).filter(Boolean);
-  if (teste.some(e => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))) { showToast('Confira o e-mail digitado.'); return; }
-  if (!targets.length && !corrTargets.length && !incluiEscritorio) {
-    if (!teste.length) { showToast('Selecione ao menos um destinatário.'); return; }
-    incluiEscritorio = true; // teste sem ninguém marcado: vai a pauta completa
-  }
+  const outros = document.getElementById('pauta-outro').value.split(/[,;\s]+/).filter(Boolean);
+  if (outros.some(e => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))) { showToast('Confira o e-mail digitado.'); return; }
+  if (!targets.length && !corrTargets.length && !incluiEscritorio && !outros.length) { showToast('Selecione um destinatário ou digite um e-mail.'); return; }
 
   const btn = document.getElementById('btn-enviar-pauta-send');
   btn.disabled = true; btn.textContent = agendarPara ? 'Agendando…' : 'Enviando…';
@@ -10213,13 +10210,9 @@ async function sendEnviarPauta() {
   // Envio agendado: os geradores montam o e-mail, mas em vez de sair ele vai para a fila.
   const fila = [];
   let dados = {}; // dados do item da fila que está sendo montado
-  const entregar = agendarPara
-    ? async (subject, html, to) => { fila.push(_agendaItem('pauta', agendarPara, subject, html, to, teste.length ? {} : dados)); }
+  const enviar = agendarPara
+    ? async (subject, html, to) => { fila.push(_agendaItem('pauta', agendarPara, subject, html, to, dados)); }
     : sendViaGAS;
-  // teste: troca todos os destinatários e não vincula as audiências ao envio
-  const enviar = teste.length
-    ? (subject, html) => entregar('[TESTE] ' + subject, html, teste)
-    : entregar;
   if (agendarPara && erroPauta) {
     showToast('Não foi possível ler a pauta, nada foi agendado: ' + erroPauta);
     btn.disabled = false; btn.textContent = 'Agendar';
@@ -10271,6 +10264,11 @@ async function sendEnviarPauta() {
     try { await notifyEscritorioPauta(pautaRows, periodoDE, periodoATE, enviar); ok++; } catch(e) { fail++; console.warn('pauta escritorio:', e.message); }
   }
 
+  if (outros.length) {
+    dados = {};
+    try { await notifyEscritorioPauta(pautaRows, periodoDE, periodoATE, (subject, html) => enviar(subject.replace(' — ESCRITÓRIO (VISÃO COMPLETA)', ' — VISÃO COMPLETA'), html, outros)); ok++; } catch(e) { fail++; console.warn('pauta outro e-mail:', e.message); }
+  }
+
   if (agendarPara) {
     btn.disabled = false;
     try {
@@ -10287,8 +10285,7 @@ async function sendEnviarPauta() {
     return;
   }
 
-  // um teste não conta como aviso: os e-mails automáticos continuam valendo
-  if (idsComunicados.size && !teste.length) {
+  if (idsComunicados.size) {
     try {
       const { sbUrl, sbKey } = getSbCreds();
       if (sbUrl && sbKey) {
